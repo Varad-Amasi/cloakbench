@@ -1,0 +1,23 @@
+
+version: 1
+
+default_preset: standard
+
+presets:
+  low:
+    max_pixel_change: 2
+    iterations: 10
+    fidelity_weight: 10.0
+    seed: 42
+
+  standard:
+    max_pixel_change: 4
+    iterations: 20
+    fidelity_weight: 10.0
+    seed: 42
+
+  high:
+    max_pixel_change: 8
+    iterations: 30
+    fidelity_weight: 10.0
+    seed: 42
