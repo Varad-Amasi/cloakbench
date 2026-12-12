@@ -1,0 +1,26 @@
+
+surrogate:
+  model_id: stabilityai/sd-vae-ft-mse
+  revision: 2ab84b8f06cbdc4d3d487da262f7c20ba31ac16f
+  dtype: float32
+  resolution: 256
+  frozen: true
+  status: smoke_test_passed
+
+primary_editor:
+  model_id: stable-diffusion-v1-5/stable-diffusion-inpainting
+  revision: 8a4288a76071f7280aedbdb3253bdb9e9d5d84bb
+  dtype: float16
+  resolution: 512
+  inference_steps: 20
+  guidance_scale: 7.5
+  cpu_offload: true
+  status: smoke_test_passed
+
+secondary_editor:
+  model_id: sd2-community/stable-diffusion-2-inpainting
+  revision: 5f74973cbb64c8568780732c17f43eb269d63a0d
+  dtype: float16
+  resolution: 512
+  held_out: true
+  status: metadata_verified
