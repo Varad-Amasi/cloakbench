@@ -29,7 +29,7 @@ print("Model loaded successfully")
 print("Loading time:", round(time.perf_counter() - start, 2), "seconds")
 
 # Synthetic input for testing
-image = torch.rand(1, 3, 256, 256, device=DEVICE)
+image = torch.rand(1, 3, 512, 512, device=DEVICE)
 image = image * 2 - 1
 image.requires_grad_(True)
 
