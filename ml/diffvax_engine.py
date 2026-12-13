@@ -147,4 +147,3 @@ if __name__ == "__main__":
 
     print("Output size:", protected.size)
     print("PROTECTION ENGINE SMOKE TEST PASSED")
-
