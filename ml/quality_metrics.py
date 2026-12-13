@@ -43,8 +43,8 @@ class QualityMetrics:
         )
 
         return {
-            "psnr_db": float(
-                peak_signal_noise_ratio(a, b, data_range=255)
+            "psnr_db": None if np.array_equal(a, b) else float(
+                    peak_signal_noise_ratio(a, b, data_range=255)
             ),
             "ssim": float(
                 structural_similarity(
