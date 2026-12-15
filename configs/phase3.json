@@ -1,0 +1,23 @@
+{
+  "experiment_id": "p3-shapes-v1",
+  "split": "development",
+  "artifact_policy": "authorized_synthetic_only",
+  "generator": "ml.generate_dev_dataset",
+  "generator_seed": 42,
+  "geometry": [512, 512],
+  "pixel_sha256": {
+    "DEV001": "d623cf81100398b56147980692a3a5cedbecf23f9ee6c5196f8464c9b27ce594",
+    "DEV002": "8e6224cd2c0aa778ec17fe2f7c82da054222121e50c7cd1ad0e11a82ed7ac655",
+    "DEV003": "614ab3de138fc25e42e7bc3260087cb466b15aedbfd6afb4718a23d46943429d",
+    "DEV004": "9a3fa39e1769f0595b1f29f64d270b7cac542a8e871e210a8b675ef9dd1bcce9"
+  },
+  "methods": {"C1": "clean", "C2": "random_noise", "C3": "conventional"},
+  "conditions": ["T0", "T1"],
+  "editor_id": "primary_editor",
+  "task_id": "green-sphere-v1",
+  "prompt": "A green ceramic sphere on a grey background",
+  "mask_rectangle": [85, 85, 365, 365],
+  "seed_slot": "fixed_seed_1",
+  "seed": 42,
+  "assessment_protocol": "green-sphere-rubric-v1"
+}

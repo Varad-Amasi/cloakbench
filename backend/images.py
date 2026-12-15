@@ -5,8 +5,8 @@ from io import BytesIO
 
 import numpy as np
 from PIL import Image
-from skimage.metrics import structural_similarity
 
+from evaluation.metrics import measure
 from ml.contracts import ProtectionError
 from ml.preprocessing import canonicalize
 
@@ -44,12 +44,10 @@ def verify(original, data, result, preset):
     with Image.open(BytesIO(data), formats=("PNG",)) as saved:
         if saved.mode != "RGB" or saved.size != original.size:
             raise ProtectionError("INVALID_OUTPUT", "Unexpected PNG geometry.")
-        a, b = np.asarray(original), np.asarray(saved)
-    delta = np.abs(a.astype(np.float64) - b)
-    peak = int(delta.max())
+        metrics = measure(original, saved)
+    peak = metrics["max_pixel_change"]
     if not 0 < peak <= preset.max_pixel_change or peak != result.max_pixel_change:
         raise ProtectionError("INVALID_OUTPUT", "Unexpected pixel change.")
-    mse = float(np.mean(delta**2))
     return {
         "method": result.method,
         "preset": asdict(preset),
@@ -57,10 +55,7 @@ def verify(original, data, result, preset):
         "config_digest": result.config_digest,
         "elapsed_seconds": result.elapsed_seconds,
         "device": result.device,
-        "max_pixel_change": peak,
-        "mean_pixel_change": float(delta.mean()),
-        "psnr_db": float(10 * np.log10(255**2 / mse)),
-        "ssim": float(structural_similarity(a, b, channel_axis=2, data_range=255))
-        if min(original.size) >= 7
-        else None,
+        **metrics,
+        "mean_pixel_change": metrics["mae"],
+        "protection_verified": False,
     }

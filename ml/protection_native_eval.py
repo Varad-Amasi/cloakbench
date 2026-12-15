@@ -1,4 +1,5 @@
 
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -7,11 +8,14 @@ import yaml
 from diffusers import StableDiffusionInpaintPipeline
 from PIL import Image, ImageDraw
 
+from ml.editor_output import rejection_reason
+
 
 def main():
     source = Path("runtime/cloak_native_smoke")
     output = Path("runtime/protection_native_eval")
-    output.mkdir(parents=True, exist_ok=True)
+    output /= datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    output.mkdir(parents=True, exist_ok=False)
 
     original = Image.open(
         source / "original.png"
@@ -84,7 +88,7 @@ def main():
                 generator=torch.Generator("cpu").manual_seed(42),
             )
 
-        if result.nsfw_content_detected != [False]:
+        if rejection_reason(result):
             print(name, "Output rejected by safety checker")
             continue
 

@@ -1,5 +1,7 @@
 
+import hashlib
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -106,6 +108,9 @@ def main():
                 "image_id": image_id,
                 "method": method,
                 "pixel_hash": canonical.pixel_sha256,
+                "candidate_rgb_sha256": hashlib.sha256(candidate.astype(np.uint8).tobytes()).hexdigest(),
+                "preset": {k: v for k, v in asdict(preset).items() if k != "name"},
+                "surrogate": config["surrogate"],
                 "max_pixel_change": int(delta.max()),
                 "mean_pixel_change": float(delta.mean()),
                 "psnr": float(peak_signal_noise_ratio(

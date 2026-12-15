@@ -15,6 +15,8 @@ type Result = {
   psnr_db: number;
   ssim: number | null;
   max_pixel_change: number;
+  rms?: number;
+  mean_pixel_change: number;
   elapsed_seconds: number;
 };
 type Job = {
@@ -56,11 +58,18 @@ async function api<T>(
 
 async function restore(key: string, preferred?: string): Promise<Session> {
   const asset = await api<Asset & { job_ids: string[] }>("assets/" + key);
-  const id =
-    preferred && asset.job_ids.includes(preferred)
-      ? preferred
-      : asset.job_ids[0];
-  return { asset, job: id ? await api<Job>("jobs/" + id) : undefined };
+  const ids = asset.job_ids;
+  if (preferred && ids.includes(preferred))
+    ids.unshift(...ids.splice(ids.indexOf(preferred), 1));
+  for (const id of ids) {
+    try {
+      return { asset, job: await api<Job>("jobs/" + id) };
+    } catch (error) {
+      // A job may expire after we read the asset's list.
+      if (!(error instanceof Missing)) throw error;
+    }
+  }
+  return { asset };
 }
 
 function savedKey() {
@@ -74,10 +83,191 @@ function savedKey() {
   }
 }
 
+type Scores = {
+  psnr_db: number | null;
+  ssim: number | null;
+  rms: number;
+  mae: number;
+  max_pixel_change: number;
+};
+type Report = {
+  method: string;
+  preset: { name: string };
+  conditions: Record<
+    string,
+    {
+      residual: Scores;
+      degradation: Scores;
+      settings: {
+        size: number[];
+        intermediate_size?: number[];
+        filter?: string;
+        pillow: string;
+        quality?: number;
+        subsampling?: string;
+        jpeg_version?: string;
+      };
+    }
+  >;
+};
+
+function CompressionLab({ id }: { id: string }) {
+  const [report, setReport] = useState<Report>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [view, setView] = useState<"residual" | "degradation">("residual");
+  const [condition, setCondition] = useState("T1");
+  const [previewError, setPreviewError] = useState(false);
+  async function measure() {
+    setLoading(true);
+    setError("");
+    try {
+      setReport(await api<Report>("jobs/" + id + "/compression"));
+    } catch {
+      setError("Unable to measure the saved pair. Check the server and retry.");
+    } finally {
+      setLoading(false);
+    }
+  }
+  if (!report)
+    return (
+      <div>
+        <button disabled={loading} onClick={measure}>
+          {loading ? "Measuring…" : "Run Compression Lab"}
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </div>
+    );
+  const jpeg = report.conditions.T1.settings;
+  const resize = report.conditions.T2.settings;
+  const preview = "/api/jobs/" + id + "/compression/" + condition;
+  return (
+    <div className="lab">
+      <small>
+        {report.method} · {report.preset.name}
+      </small>
+      <h2>Compression Lab</h2>
+      <div className="actions">
+        <button
+          aria-pressed={view === "residual"}
+          onClick={() => setView("residual")}
+        >
+          Remaining difference
+        </button>
+        <button
+          aria-pressed={view === "degradation"}
+          onClick={() => setView("degradation")}
+        >
+          Transform loss
+        </button>
+      </div>
+      <p>
+        {view === "residual"
+          ? "Clean and protected images after the same transform."
+          : "Protected PNG compared with its transformed copy."}
+      </p>
+      <label>
+        Preview{" "}
+        <select
+          value={condition}
+          onChange={(e) => {
+            setPreviewError(false);
+            setCondition(e.target.value);
+          }}
+        >
+          {Object.keys(report.conditions).map((key) => (
+            <option key={key}>{key}</option>
+          ))}
+        </select>
+      </label>
+      <section key={condition + view}>
+        <figure>
+          <img
+            alt="Comparison reference"
+            onError={() => setPreviewError(true)}
+            src={
+              view === "residual" ? preview + "/clean" : "/api/artifacts/" + id
+            }
+          />
+          <figcaption>
+            {view === "residual" ? condition + " · Clean" : "Protected PNG"}
+          </figcaption>
+        </figure>
+        <figure>
+          <img
+            alt="Transformed protected image"
+            onError={() => setPreviewError(true)}
+            src={preview + "/protected"}
+          />
+          <figcaption>{condition} · Protected</figcaption>
+        </figure>
+      </section>
+      {previewError && (
+        <p role="alert">
+          Preview unavailable. Choose another transform or reload.
+        </p>
+      )}
+      <div className="scroll" tabIndex={0}>
+        <table>
+          <thead>
+            <tr>
+              {["Transform", "PSNR (dB)", "SSIM", "RMS", "MAE", "Peak"].map(
+                (label) => (
+                  <th key={label}>{label}</th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {Object.entries(report.conditions).map(([key, row]) => {
+              const m = row[view];
+              const s = row.settings;
+              return (
+                <tr key={key}>
+                  <th scope="row">
+                    {key} ·{" "}
+                    <span>
+                      {s.filter ? "Resize" + (s.quality ? " + " : "") : ""}
+                      {s.quality
+                        ? "JPEG " + s.quality
+                        : key === "T0"
+                          ? "Original PNG"
+                          : ""}
+                    </span>
+                  </th>
+                  <td>{m.psnr_db?.toFixed(2) ?? "∞"}</td>
+                  <td>{m.ssim?.toFixed(4) ?? "N/A"}</td>
+                  <td>{m.rms.toFixed(2)}</td>
+                  <td>{m.mae.toFixed(2)}</td>
+                  <td>{m.max_pixel_change}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p>
+        RMS, mean absolute error and peak use the 0–255 channel scale. ∞ means
+        identical pixels. SSIM needs both sides to be at least 7 pixels.
+      </p>
+      <p>
+        Pillow {jpeg.pillow} · JPEG {jpeg.jpeg_version} · {jpeg.subsampling} ·{" "}
+        {resize.filter} {resize.size.join("×")} →{" "}
+        {resize.intermediate_size?.join("×")} → {resize.size.join("×")}
+      </p>
+      <a href={"/api/jobs/" + id + "/compression"} download="compression.json">
+        Download JSON
+      </a>
+    </div>
+  );
+}
+
 function App() {
   const [{ asset, job }, setSession] = useState<Session>({});
   const [initialKey, setInitialKey] = useState(savedKey);
   const [health, setHealth] = useState<Health>();
+  const [v2, setV2] = useState<string>();
+  const [presets, setPresets] = useState(["low", "standard", "high"]);
   const [preset, setPreset] = useState("standard");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -85,13 +275,19 @@ function App() {
   const result = job?.result;
 
   function save(next: Session) {
-    if (next.asset)
-      localStorage.cloakguard = JSON.stringify({
-        asset: { asset_id: next.asset.asset_id },
-      });
-    else if (savedKey() === asset?.asset_id)
-      localStorage.removeItem("cloakguard");
     setSession(next);
+    try {
+      if (next.asset)
+        localStorage.cloakguard = JSON.stringify({
+          asset: { asset_id: next.asset.asset_id },
+        });
+      else if (savedKey() === asset?.asset_id)
+        localStorage.removeItem("cloakguard");
+    } catch {
+      setMessage(
+        "Browser storage unavailable. Keep this tab open to manage your files.",
+      );
+    }
   }
   useEffect(() => {
     let stopped = false;
@@ -101,6 +297,18 @@ function App() {
         if (!stopped) setHealth(h);
       } catch {
         if (!stopped) setHealth(undefined);
+      }
+      try {
+        const methods = await api<{
+          conventional: { presets: string[] };
+          compression_aware: { reason: string };
+        }>("capabilities");
+        if (!stopped) {
+          setV2(methods.compression_aware.reason);
+          setPresets(methods.conventional.presets);
+        }
+      } catch {
+        if (!stopped) setV2("Status unavailable");
       }
     }
     poll();
@@ -174,6 +382,7 @@ function App() {
       </header>
       <small>EXPERIMENTAL / V1</small>
       <h1>Protect an image</h1>
+      {v2 && <p>V2 · {v2}</p>}
       <p>
         Use an image you have permission to process. Files stay local. Delete
         them here or let the app clean up after 24 hours.
@@ -249,7 +458,7 @@ function App() {
                     value={preset}
                     onChange={(e) => setPreset(e.target.value)}
                   >
-                    {["low", "standard", "high"].map((p) => (
+                    {presets.map((p) => (
                       <option key={p}>{p}</option>
                     ))}
                   </select>
@@ -332,6 +541,23 @@ function App() {
                 {result.max_pixel_change}/255
               </b>
               <p>
+                Mean absolute change {result.mean_pixel_change.toFixed(2)}/255 ·
+                RMS{" "}
+                {result.rms == null
+                  ? "unavailable"
+                  : result.rms.toFixed(2) + "/255"}
+              </p>
+              {(result.psnr_db < 35 ||
+                (result.ssim != null && result.ssim < 0.95)) && (
+                <p>
+                  Review the preview.{" "}
+                  {result.psnr_db < 35 && "PSNR below 35 dB. "}
+                  {result.ssim != null &&
+                    result.ssim < 0.95 &&
+                    "SSIM below 0.95."}
+                </p>
+              )}
+              <p>
                 {result.elapsed_seconds.toFixed(2)} s · Encoder{" "}
                 {result.model_revision}
               </p>
@@ -339,6 +565,7 @@ function App() {
           )}
         </>
       )}
+      {job && result && <CompressionLab key={job.job_id} id={job.job_id} />}
       {message && <p role="alert">{message}</p>}
       <footer>
         Images are resized to fit 256 × 256 pixels. Quality scores measure

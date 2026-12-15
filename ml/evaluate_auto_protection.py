@@ -10,6 +10,8 @@ from diffusers import (
 )
 from PIL import Image
 
+from ml.editor_output import rejection_reason
+
 
 def main():
     source = Path("runtime/auto_protection")
@@ -57,9 +59,7 @@ def main():
                     generator=torch.Generator("cuda").manual_seed(seed),
                 )
 
-            flags = result.nsfw_content_detected
-
-            if flags and len(flags) == len(result.images) and not any(flags):
+            if rejection_reason(result) is None:
                 result.images[0].save(
                     output / f"{method}_{seed}.png"
                 )

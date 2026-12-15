@@ -2,8 +2,9 @@
 
 import json
 from contextlib import asynccontextmanager
+from io import BytesIO
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response, UploadFile
@@ -17,7 +18,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend.images import MAX_BYTES, decode, difference_map
 from backend.worker import ROOT, Worker, load_local
-from ml.contracts import PresetName, ProtectionError
+from evaluation.compression import saved_pair
+from evaluation.transforms import CONDITIONS, transform
+from ml.contracts import PreprocessConfig, PresetName, ProtectionError
 from ml.device import get_device_info
 
 
@@ -29,12 +32,14 @@ class ProtectionRequest(BaseModel):
 
 
 def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
-    worker = Worker(path, loader)
+    worker: Worker
 
     @asynccontextmanager
     async def lifespan(app):
+        nonlocal worker
         path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(path) + ".lock", timeout=0):
+            worker = Worker(path, loader)
             worker.start()
             try:
                 yield
@@ -77,9 +82,30 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
     def health():
         return {
             "worker": worker.thread.is_alive(),
-            "ready": worker.encoder is not None,
+            "ready": worker.ready,
             "error": worker.error,
             **get_device_info(),
+        }
+
+    @app.get("/api/capabilities")
+    def capabilities():
+        return {
+            "conventional": {
+                "version": "V1",
+                "ready": worker.ready,
+                "model_revision": getattr(worker.encoder, "revision", None),
+                "max_long_edge": PreprocessConfig().max_long_edge,
+                "presets": get_args(PresetName),
+                "reason": None
+                if worker.ready
+                else worker.error or "Encoder unavailable or loading",
+            },
+            "compression_aware": {
+                "version": "V2",
+                "ready": False,
+                "presets": [],
+                "reason": "Compression-aware adapter unavailable",
+            },
         }
 
     @app.post("/api/assets", status_code=201)
@@ -130,8 +156,10 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
                 "SELECT 1 FROM assets WHERE id=?", (body.asset_id,)
             ).fetchone():
                 raise HTTPException(404, "Unknown asset")
-            if not worker.thread.is_alive() or worker.error:
-                raise HTTPException(503, worker.error or "Worker unavailable")
+            if not worker.ready:
+                raise HTTPException(
+                    503, worker.error or "Worker unavailable or loading"
+                )
             db.execute(
                 "INSERT INTO jobs(id,asset_id,preset) VALUES(?,?,?)",
                 (key, body.asset_id, body.preset),
@@ -153,6 +181,45 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
             **row,
             "result": json.loads(row["result"]) if row["result"] else None,
             "error": {"code": row["error"]} if row["error"] else None,
+        }
+
+    def completed_pair(key: str):
+        with worker.transaction() as db:
+            row = db.execute(
+                """SELECT a.png AS original, j.png, j.result FROM jobs j
+                   JOIN assets a ON a.id=j.asset_id
+                   WHERE j.id=? AND j.state='succeeded'""",
+                (key,),
+            ).fetchone()
+        if not row:
+            raise HTTPException(404, "No completed result")
+        return row
+
+    @app.get("/api/jobs/{key}/compression/{condition}/{side}")
+    def preview(key: str, condition: str, side: Literal["clean", "protected"]):
+        if condition not in CONDITIONS:
+            raise HTTPException(422, "Unknown transform")
+        row = completed_pair(key)
+        with Image.open(
+            BytesIO(row["original" if side == "clean" else "png"])
+        ) as image:
+            transformed = transform(image, condition)
+        return Response(
+            transformed.encoded,
+            media_type="image/" + transformed.settings["codec"].lower(),
+        )
+
+    @app.get("/api/jobs/{key}/compression")
+    def compression(key: str):
+        row = completed_pair(key)
+        result = json.loads(row["result"])
+        return {
+            "job_id": key,
+            "method": result["method"],
+            "preset": result["preset"],
+            "model_revision": result["model_revision"],
+            "config_digest": result["config_digest"],
+            "conditions": saved_pair(row["original"], row["png"]),
         }
 
     @app.get("/api/artifacts/{key}")

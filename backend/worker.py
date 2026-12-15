@@ -45,6 +45,10 @@ class Worker:
         self.wake = Event()
         self.thread = Thread(target=self.run, name="protection")
 
+    @property
+    def ready(self):
+        return self.thread.is_alive() and self.encoder is not None and not self.error
+
     @contextmanager
     def transaction(self):
         db = sqlite3.connect(self.path, timeout=10)

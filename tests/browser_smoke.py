@@ -71,10 +71,41 @@ def test_browser(tmp_path, preset, bound):
                         <= bound
                     )
                 print(page.locator("article").inner_text())
+                assert "RMS" in page.locator("article").inner_text()
+                lab = page.get_by_role("button", name="Run Compression Lab")
+                if preset == "standard":
+                    page.route("**/compression", lambda route: route.abort(), times=1)
+                    lab.click()
+                    page.get_by_text("Unable to measure", exact=False).wait_for()
+                lab.click()
+                page.get_by_text("JPEG 75", exact=True).first.wait_for()
+                page.locator(".lab select").select_option("T4")
+                transformed = page.get_by_alt_text("Transformed protected image")
+                assert transformed.get_attribute("src").endswith("/T4/protected")
+                assert (
+                    transformed.evaluate(
+                        "async img => { await img.decode(); return img.naturalWidth }"
+                    )
+                    == 256
+                )
+                assert page.locator("tbody tr").count() == 5
+                page.get_by_role("button", name="Transform loss").click()
+                assert page.get_by_alt_text("Comparison reference").get_attribute(
+                    "src"
+                ) == link.get_attribute("href")
+                assert "4:2:0" in page.locator(".lab").inner_text()
+                assert page.evaluate("document.body.scrollWidth <= innerWidth")
+                if preset == "standard":
+                    assert "SSIM below 0.95" in page.locator("article").inner_text()
                 if preset == "low":
-                    # Another tab removed the job while this session was closed.
+                    # Another tab removes the job between the asset and job reads.
                     job_url = artifact.replace("/artifacts/", "/jobs/")
-                    assert page.request.delete(job_url).status == 204
+
+                    def remove_job(route):
+                        assert page.request.delete(job_url).status == 204
+                        route.continue_()
+
+                    page.route(job_url, remove_job, times=1)
                     page.reload()
                     page.locator("select").wait_for(timeout=4000)
                     assert link.count() == 0
@@ -82,6 +113,18 @@ def test_browser(tmp_path, preset, bound):
                 page.locator("input").wait_for()
                 assert page.request.get(artifact).status == 404
                 assert page.request.get(original).status == 404
+                if preset == "high":
+                    page.route("**/api/capabilities", lambda route: route.abort())
+                    page.add_init_script(
+                        "Object.defineProperty(window, 'localStorage', {get() {throw Error('blocked')}})"
+                    )
+                    page.reload()
+                    page.locator("input").set_input_files(tmp_path / "input.png")
+                    page.locator("select").wait_for(timeout=5000)
+                    page.get_by_role("button", name="Protect image").click(timeout=6000)
+                    link.wait_for()
+                    page.get_by_role("button", name="Delete files").click()
+                    page.locator("input").wait_for()
                 browser.close()
         finally:
             server.should_exit = True

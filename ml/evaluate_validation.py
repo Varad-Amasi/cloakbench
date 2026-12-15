@@ -1,4 +1,5 @@
 
+from datetime import datetime
 from pathlib import Path
 
 import torch
@@ -6,11 +7,14 @@ import yaml
 from diffusers import DDIMScheduler, StableDiffusionInpaintPipeline
 from PIL import Image
 
+from ml.editor_output import rejection_reason
+
 
 def main():
     source = Path("../DiffVax/runtime/validation_protection")
-    output = Path("runtime/validation_evaluation")
-    output.mkdir(parents=True, exist_ok=True)
+    output = Path("runtime/validation_evaluation") / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    output.mkdir(parents=True, exist_ok=False)
+    print("Output directory:", output)
 
     config = yaml.safe_load(
         Path("configs/models.yaml").read_text(encoding="utf-8-sig")
@@ -56,9 +60,7 @@ def main():
                     generator=torch.Generator("cuda").manual_seed(5),
                 )
 
-            flags = result.nsfw_content_detected
-
-            if flags and len(flags) == len(result.images) and not any(flags):
+            if rejection_reason(result) is None:
                 result.images[0].save(folder / f"{method}_edited.png")
                 print("Generated")
             else:

@@ -1,0 +1,11 @@
+{
+  "version": "synthetic-v1",
+  "seed": 51000,
+  "storage_budget_bytes": 67108864,
+  "pilot_size": 32,
+  "counts": {"train": 200, "validation": 40, "development": 4, "locked_test": 12, "fixtures": 4},
+  "source_type": "team_created_synthetic",
+  "license": "Project-generated procedural scenes for local research. Distribution rights and team approval pending.",
+  "protocol": "docs/phase5-scoring.md",
+  "review_status": "pending_team_review"
+}

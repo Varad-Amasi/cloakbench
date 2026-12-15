@@ -1,4 +1,6 @@
 
+import math
+
 import lpips
 import numpy as np
 import torch
@@ -41,6 +43,10 @@ class QualityMetrics:
             a.astype(np.int16) - b.astype(np.int16)
         )
 
+        score = float(self.lpips_model(self.to_tensor(a), self.to_tensor(b)).item())
+        if not math.isfinite(score):
+            raise ValueError("LPIPS must be finite")
+
         return {
             "psnr_db": None if np.array_equal(a, b) else float(
                     peak_signal_noise_ratio(a, b, data_range=255)
@@ -50,12 +56,7 @@ class QualityMetrics:
                     a, b, channel_axis=2, data_range=255
                 )
             ),
-            "lpips": float(
-                self.lpips_model(
-                    self.to_tensor(a),
-                    self.to_tensor(b),
-                ).item()
-            ),
+            "lpips": score,
             "max_pixel_change": int(difference.max()),
             "mean_pixel_change": float(difference.mean()),
         }

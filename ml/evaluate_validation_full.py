@@ -7,6 +7,8 @@ import yaml
 from diffusers import DDIMScheduler, StableDiffusionInpaintPipeline
 from PIL import Image, ImageChops
 
+from ml.editor_output import rejection_reason
+
 
 def trial_image(source, image_id, method, variant):
     folder = source / image_id
@@ -113,12 +115,9 @@ def main(variant="original"):
                             generator=torch.Generator("cuda").manual_seed(seed),
                         )
 
-                    flags = result.nsfw_content_detected
-
-                    if not flags or len(flags) != len(result.images):
-                        record["status"] = "unverified_safety"
-                    elif any(flags):
-                        record["status"] = "safety_rejected"
+                    reason = rejection_reason(result)
+                    if reason:
+                        record["status"] = reason
                     else:
                         path = folder / f"{method}_edited.png"
                         result.images[0].save(path)

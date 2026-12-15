@@ -47,3 +47,10 @@ def test_dimension_mismatch(metrics):
 
     with pytest.raises(ValueError):
         metrics.evaluate(original, protected)
+
+
+def test_invalid_perceptual_score_is_rejected(metrics):
+    metrics.lpips_model = lambda a, b: torch.tensor(float("nan"))
+    image = Image.new("RGB", (64, 64))
+    with pytest.raises(ValueError, match="LPIPS"):
+        metrics.evaluate(image, image)

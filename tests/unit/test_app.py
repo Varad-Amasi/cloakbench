@@ -71,15 +71,44 @@ def test_roundtrip(tmp_path):
         assert job["completed"] == job["total"] == 10
         assert job["result"]["model_revision"] == "cpu-test"
         assert 0 < job["result"]["max_pixel_change"] <= 2
+        assert job["result"]["mean_pixel_change"] <= job["result"]["rms"] <= 2
+        assert job["result"]["protection_verified"] is False
         saved = c.get("/api/artifacts/" + key).content
         diff = c.get("/api/artifacts/" + key + "?view=difference")
         measured = job["result"]["max_pixel_change"]
         assert Image.open(BytesIO(diff.content)).getextrema()[0][1] == 30 * measured
         assert Image.open(BytesIO(saved)).size == original.size
+        methods = c.get("/api/capabilities").json()
+        assert methods["conventional"]["ready"]
+        assert not methods["compression_aware"]["ready"]
+        url = f"/api/jobs/{key}/compression"
+        report = c.get(url).json()
+        assert report["method"] == "conventional"
+        rows = report["conditions"]
+        assert list(rows) == ["T0", "T1", "T2", "T3", "T4"]
+        assert rows["T0"]["residual"]["rms"] == job["result"]["rms"]
+        assert rows["T0"]["degradation"]["identical"]
+        assert rows["T4"]["settings"]["intermediate_size"] == [128, 64]
+        assert rows["T4"]["settings"]["quality"] == 75
+        assert rows["T3"]["settings"]["quality"] == 50
+        assert rows["T1"]["degradation"]["rms"] > 0
+        jpeg = c.get(url + "/T1/protected")
+        assert jpeg.headers["content-type"] == "image/jpeg"
+        from evaluation.metrics import measure
+
+        assert (
+            measure(Image.open(BytesIO(saved)), Image.open(BytesIO(jpeg.content)))[
+                "rms"
+            ]
+            == rows["T1"]["degradation"]["rms"]
+        )
+        assert c.get(url + "/unknown/clean").status_code == 422
     with client(path) as c:
         assert c.get("/api/artifacts/" + key).content == saved
         assert c.delete("/api/assets/" + asset["asset_id"]).status_code == 409
         assert c.delete("/api/jobs/" + key).status_code == 204
+        assert c.get(url).status_code == 404
+        assert c.get(url + "/T1/protected").status_code == 404
         assert c.get("/api/artifacts/" + key).status_code == 404
         assert c.delete("/api/assets/" + asset["asset_id"]).status_code == 204
         assert c.get("/api/artifacts/" + asset["asset_id"]).status_code == 404
@@ -130,6 +159,13 @@ def test_serial_failure_recovery(tmp_path):
         assert info.json()["job_ids"] == [second, first]
 
 
+def test_reopen_app_lifespan(tmp_path):
+    app = create_app(tmp_path / "jobs.db", Encoder)
+    for _ in range(2):
+        with TestClient(app, base_url="http://localhost") as c:
+            assert c.get("/api/health").json()["worker"]
+
+
 def test_restart(tmp_path):
     path = tmp_path / "jobs.db"
     with client(path) as c:
@@ -168,6 +204,31 @@ def test_expiry_preserves_active_references(tmp_path):
         assert c.get("/api/jobs/expired").status_code == 404
         assert c.get("/api/artifacts/" + old["asset_id"]).status_code == 404
         assert terminal(c, "active")["state"] == "succeeded"
+
+
+def test_loading_encoder_rejects_jobs_until_ready(tmp_path):
+    ready = Event()
+
+    def load():
+        ready.wait(timeout=10)
+        return Encoder()
+
+    with client(tmp_path / "jobs.db", load) as c:
+        try:
+            asset = upload(c)
+            assert not c.get("/api/health").json()["ready"]
+            response = c.post(
+                "/api/jobs/protect",
+                json={
+                    "method": "conventional",
+                    "preset": "low",
+                    "asset_id": asset["asset_id"],
+                },
+            )
+            assert response.status_code == 503
+            assert c.get("/api/assets/" + asset["asset_id"]).json()["job_ids"] == []
+        finally:
+            ready.set()
 
 
 def test_missing_encoder(tmp_path):

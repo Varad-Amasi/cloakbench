@@ -7,6 +7,8 @@ import yaml
 from diffusers import StableDiffusionInpaintPipeline
 from PIL import Image, ImageDraw
 
+from ml.editor_output import rejection_reason
+
 
 def main(variant="baseline"):
     source = Path("runtime/dev_baselines")
@@ -98,14 +100,9 @@ def main(variant="baseline"):
                         generator=torch.Generator("cpu").manual_seed(42),
                     )
 
-                flags = result.nsfw_content_detected
-
-                if not flags or len(flags) != len(result.images):
-                    record["status"] = "unverified_safety"
-
-                elif any(flags):
-                    record["status"] = "safety_rejected"
-
+                reason = rejection_reason(result)
+                if reason:
+                    record["status"] = reason
                 else:
                     filename = f"{method}_edited.png"
 

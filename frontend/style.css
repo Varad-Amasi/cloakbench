@@ -119,3 +119,43 @@ footer {
 [role="alert"] {
   color: #922b20;
 }
+.lab {
+  background: white;
+  padding: 24px 20px 36px;
+  border-radius: 16px;
+}
+.lab h2 {
+  margin-top: 4px;
+}
+.lab p {
+  font-size: 14px;
+  color: #48615a;
+}
+.lab a {
+  display: inline-block;
+}
+.lab button[aria-pressed="false"] {
+  color: #195342;
+  background: white;
+}
+.scroll {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+th,
+td {
+  text-align: right;
+  padding: 12px 8px;
+  white-space: nowrap;
+  border-bottom: 1px solid #dce5df;
+}
+th:first-child {
+  text-align: left;
+}
+thead {
+  background: #edf5ee;
+}

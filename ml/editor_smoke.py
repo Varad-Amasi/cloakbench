@@ -1,12 +1,15 @@
 
 import argparse
 import time
+from datetime import datetime
 from pathlib import Path
 
 import torch
 import yaml
 from diffusers import StableDiffusionInpaintPipeline
 from PIL import Image, ImageDraw
+
+from ml.editor_output import rejection_reason
 
 
 def main():
@@ -21,7 +24,8 @@ def main():
     SEED = 42
 
     output_dir = Path("runtime/secondary_smoke" if secondary else "runtime/editor_smoke")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir /= datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    output_dir.mkdir(parents=True, exist_ok=False)
 
     # Create a synthetic test image
     image = Image.new("RGB", (SIZE, SIZE), "#dedede")
@@ -83,7 +87,7 @@ def main():
 
     elapsed = time.perf_counter() - start
 
-    if not secondary and result.nsfw_content_detected != [False]:
+    if not secondary and rejection_reason(result):
         raise RuntimeError("Primary editor output lacks clearance")
     if any(result.nsfw_content_detected or []):
         raise RuntimeError("Output rejected by safety checker")

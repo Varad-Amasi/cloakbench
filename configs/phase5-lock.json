@@ -1,0 +1,20 @@
+{
+  "counts": {
+    "development": 4,
+    "fixtures": 4,
+    "locked_test": 12,
+    "train": 200,
+    "validation": 40
+  },
+  "image_bytes": 1484378,
+  "manifest_sha256": "95d00c64029cf94616868b436bcc90d304e6f22f2c6d75c97dc9854b45426492",
+  "split_sha256": {
+    "development": "8b14c2437b37c0e1e13842e469b8b18eaed3d026e3ee21de0fd69726a1690c74",
+    "fixtures": "532ea6d2057eec5bc9169aee8555380fe17c5cca1cdfcdd78b8704c3f82bfb72",
+    "locked_test": "d47a18a756cfb5dc167fcc8c9000368c1754fd0e6bf8619bde999057af0844a5",
+    "train": "982e230d829b318a8e331f031064782654bc76781d24eba97a0dea234a7478c7",
+    "validation": "d51926264eb14992f40648a80d340cd107d29220ddbcd472c2388b01a54babc9"
+  },
+  "total_bytes": 1662046,
+  "version": "synthetic-v1"
+}
