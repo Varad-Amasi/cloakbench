@@ -1,93 +1,108 @@
 
+import argparse
 import time
 from pathlib import Path
 
 import torch
-from PIL import Image, ImageDraw
+import yaml
 from diffusers import StableDiffusionInpaintPipeline
-from huggingface_hub import model_info
+from PIL import Image, ImageDraw
 
-MODEL_ID = "stable-diffusion-v1-5/stable-diffusion-inpainting"
-SIZE = 512
-SEED = 42
 
-output_dir = Path("runtime/editor_smoke")
-output_dir.mkdir(parents=True, exist_ok=True)
+def main():
+    parser = argparse.ArgumentParser(description="Synthetic shape smoke only")
+    parser.add_argument("--secondary", action="store_true")
+    secondary = parser.parse_args().secondary
+    spec = yaml.safe_load(Path("configs/models.yaml").read_text(encoding="utf-8-sig"))[
+        "secondary_editor" if secondary else "primary_editor"
+    ]
+    MODEL_ID = spec["model_id"]
+    SIZE = 512
+    SEED = 42
 
-# Create a synthetic test image
-image = Image.new("RGB", (SIZE, SIZE), "#dedede")
-draw = ImageDraw.Draw(image)
-draw.ellipse((156, 156, 356, 356), fill="red")
+    output_dir = Path("runtime/secondary_smoke" if secondary else "runtime/editor_smoke")
+    output_dir.mkdir(parents=True, exist_ok=True)
 
-# Define the editable region
-mask = Image.new("L", (SIZE, SIZE), 0)
-ImageDraw.Draw(mask).rectangle(
-    (140, 140, 372, 372), fill=255
-)
+    # Create a synthetic test image
+    image = Image.new("RGB", (SIZE, SIZE), "#dedede")
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((156, 156, 356, 356), fill="red")
 
-image.save(output_dir / "original.png")
-mask.save(output_dir / "mask.png")
-
-revision = model_info(MODEL_ID).sha
-
-print("Model:", MODEL_ID)
-print("Revision:", revision)
-print("Loading diffusion editor...")
-
-start = time.perf_counter()
-
-pipe = StableDiffusionInpaintPipeline.from_pretrained(
-    MODEL_ID,
-    revision=revision,
-    dtype=torch.float16,
-    variant="fp16",
-    use_safetensors=True
-)
-
-pipe.enable_model_cpu_offload()
-
-print("Editor loaded successfully")
-print("Loading time:", round(
-    time.perf_counter() - start, 2
-), "seconds")
-
-torch.cuda.empty_cache()
-torch.cuda.reset_peak_memory_stats()
-
-start = time.perf_counter()
-
-print("Starting inference...")
-
-with torch.inference_mode():
-    result = pipe(
-        prompt="A blue ceramic sphere on a light grey background",
-        image=image,
-        mask_image=mask,
-        height=SIZE,
-        width=SIZE,
-        num_inference_steps=20,
-        guidance_scale=7.5,
-        generator=torch.Generator("cpu").manual_seed(SEED)
+    # Define the editable region
+    mask = Image.new("L", (SIZE, SIZE), 0)
+    ImageDraw.Draw(mask).rectangle(
+        (140, 140, 372, 372), fill=255
     )
 
-torch.cuda.synchronize()
+    image.save(output_dir / "original.png")
+    mask.save(output_dir / "mask.png")
 
-elapsed = time.perf_counter() - start
+    revision = spec["revision"]
 
-if any(result.nsfw_content_detected or []):
-    raise RuntimeError("Output rejected by safety checker")
+    print("Model:", MODEL_ID)
+    print("Revision:", revision)
+    print("Loading diffusion editor...")
 
-output = result.images[0]
-output.save(output_dir / "edited.png")
+    start = time.perf_counter()
 
-print("\n--- Editor Smoke Test ---")
-print("Inference successful:", True)
-print("Output dimensions:", output.size)
-print("Inference time:", round(elapsed, 2), "seconds")
-print("Peak allocated VRAM (MiB):", round(
-    torch.cuda.max_memory_allocated() / 1024**2, 2
-))
-print("Peak reserved VRAM (MiB):", round(
-    torch.cuda.max_memory_reserved() / 1024**2, 2
-))
-print("Output directory:", output_dir)
+    pipe = StableDiffusionInpaintPipeline.from_pretrained(
+        MODEL_ID,
+        revision=revision,
+        torch_dtype=torch.float16,
+        variant="fp16",
+        use_safetensors=True
+    )
+
+    pipe.enable_model_cpu_offload()
+
+    print("Editor loaded successfully")
+    print("Loading time:", round(
+        time.perf_counter() - start, 2
+    ), "seconds")
+
+    torch.cuda.empty_cache()
+    torch.cuda.reset_peak_memory_stats()
+
+    start = time.perf_counter()
+
+    print("Starting inference...")
+
+    with torch.inference_mode():
+        result = pipe(
+            prompt="A blue ceramic sphere on a light grey background",
+            image=image,
+            mask_image=mask,
+            height=SIZE,
+            width=SIZE,
+            num_inference_steps=20,
+            guidance_scale=7.5,
+            generator=torch.Generator("cpu").manual_seed(SEED)
+        )
+
+    torch.cuda.synchronize()
+
+    elapsed = time.perf_counter() - start
+
+    if not secondary and result.nsfw_content_detected != [False]:
+        raise RuntimeError("Primary editor output lacks clearance")
+    if any(result.nsfw_content_detected or []):
+        raise RuntimeError("Output rejected by safety checker")
+
+    output = result.images[0]
+    output.save(output_dir / "edited.png")
+
+    print("\n--- Editor Smoke Test ---")
+    print("Inference successful:", True)
+    print("Output dimensions:", output.size)
+    print("Inference time:", round(elapsed, 2), "seconds")
+    print("Peak allocated VRAM (MiB):", round(
+        torch.cuda.max_memory_allocated() / 1024**2, 2
+    ))
+    print("Peak reserved VRAM (MiB):", round(
+        torch.cuda.max_memory_reserved() / 1024**2, 2
+    ))
+    print("Output directory:", output_dir)
+
+
+if __name__ == "__main__":
+    main()

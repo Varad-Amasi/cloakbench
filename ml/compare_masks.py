@@ -4,48 +4,54 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ml.semantic_mask import SemanticMaskGenerator
 from ml.auto_protection import prepare_inputs
+from ml.semantic_mask import SemanticMaskGenerator
 
-source = Path("../DiffVax/runtime/validation_protection")
-generator = SemanticMaskGenerator()
 
-scores = []
+def main():
+    source = Path("../DiffVax/runtime/validation_protection")
+    generator = SemanticMaskGenerator()
 
-for folder in sorted(source.iterdir()):
-    if not folder.is_dir():
-        continue
+    scores = []
 
-    image = Image.open(folder / "clean.png").convert("RGB")
+    for folder in sorted(source.iterdir()):
+        if not folder.is_dir():
+            continue
 
-    official = np.array(
-        Image.open(folder / "mask.png").convert("L")
-    ) >= 128
+        image = Image.open(folder / "clean.png").convert("RGB")
 
-    try:
-        _, auto_mask = prepare_inputs(image, generator)
-    except ValueError as exc:
-        print(f"{folder.name}: FAILED - {exc}")
-        continue
+        official = np.array(
+            Image.open(folder / "mask.png").convert("L")
+        ) >= 128
 
-    automatic = np.array(auto_mask) >= 128
+        try:
+            _, auto_mask = prepare_inputs(image, generator)
+        except ValueError as exc:
+            print(f"{folder.name}: FAILED - {exc}")
+            continue
 
-    intersection = np.logical_and(official, automatic).sum()
-    union = np.logical_or(official, automatic).sum()
+        automatic = np.array(auto_mask) >= 128
 
-    iou = intersection / union if union else 1.0
-    scores.append(iou)
+        intersection = np.logical_and(official, automatic).sum()
+        union = np.logical_or(official, automatic).sum()
 
-    print(
-        f"{folder.name}: IoU={iou:.4f}, "
-        f"Official={official.mean():.2%}, "
-        f"Automatic={automatic.mean():.2%}"
-    )
+        iou = intersection / union if union else 1.0
+        scores.append(iou)
 
-print("\n--- SUMMARY ---")
-print("Valid masks:", len(scores))
+        print(
+            f"{folder.name}: IoU={iou:.4f}, "
+            f"Official={official.mean():.2%}, "
+            f"Automatic={automatic.mean():.2%}"
+        )
 
-if scores:
-    print("Average IoU:", np.mean(scores))
-    print("Minimum IoU:", min(scores))
-    print("Maximum IoU:", max(scores))
+    print("\n--- SUMMARY ---")
+    print("Valid masks:", len(scores))
+
+    if scores:
+        print("Average IoU:", np.mean(scores))
+        print("Minimum IoU:", min(scores))
+        print("Maximum IoU:", max(scores))
+
+
+if __name__ == "__main__":
+    main()

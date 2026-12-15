@@ -1,4 +1,5 @@
 
+import argparse
 import json
 from pathlib import Path
 
@@ -11,22 +12,24 @@ from skimage.metrics import (
     structural_similarity,
 )
 
-from ml.preprocessing import prepare_image
-from ml.encoders import load_encoder
-from ml.presets import load_preset
 from ml.cloak import (
-    protect,
     image_to_tensor,
     prepare_encoder_input,
+    protect,
 )
 from ml.device import (
-    reset_peak_memory,
     get_peak_memory,
+    reset_peak_memory,
 )
+from ml.encoders import load_encoder
+from ml.preprocessing import prepare_image
+from ml.presets import load_preset
 
 
-def main():
+def main(preset_name="standard"):
     output_dir = Path("runtime/cloak_smoke")
+    if preset_name != "standard":
+        output_dir /= preset_name
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Generate a synthetic development fixture.
@@ -62,7 +65,7 @@ def main():
         device="cuda",
     )
 
-    preset = load_preset("standard")
+    preset = load_preset(preset_name)
 
     print("Preset:", preset)
     print("Starting protection generation...\n")
@@ -197,4 +200,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--preset", choices=("low", "standard", "high"), default="standard")
+    main(parser.parse_args().preset)

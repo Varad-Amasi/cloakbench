@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import time
 from dataclasses import asdict
 
@@ -16,13 +15,14 @@ from torch import Tensor
 from ml.contracts import (
     CanonicalImage,
     EncoderHandle,
-    ProtectionPreset,
-    ProtectionResult,
-    ProtectionMethod,
     ProgressCallback,
     ProtectionError,
+    ProtectionMethod,
+    ProtectionPreset,
+    ProtectionResult,
 )
 from ml.losses import compute_loss
+from ml.presets import valid_preset
 
 
 def image_to_tensor(
@@ -102,14 +102,7 @@ def protect(
             "Expected canonical RGB image.",
         )
 
-    if (
-        type(preset.max_pixel_change) is not int
-        or not 1 <= preset.max_pixel_change <= 8
-        or type(preset.iterations) is not int
-        or not 1 <= preset.iterations <= 200
-        or not math.isfinite(preset.fidelity_weight)
-        or preset.fidelity_weight < 0
-    ):
+    if not valid_preset(preset):
         raise ProtectionError(
             "INVALID_PRESET",
             "Invalid protection configuration.",

@@ -1,28 +1,28 @@
-from ml.contracts import PreprocessConfig
 import json
 from pathlib import Path
 
 import numpy as np
 import torch
 import yaml
-from PIL import Image, ImageDraw
+from PIL import Image
 from skimage.metrics import (
     peak_signal_noise_ratio,
     structural_similarity,
 )
 
-from ml.preprocessing import prepare_image
-from ml.encoders import load_encoder
-from ml.presets import load_preset
 from ml.cloak import (
-    protect,
     image_to_tensor,
     prepare_encoder_input,
+    protect,
 )
+from ml.contracts import PreprocessConfig
 from ml.device import (
-    reset_peak_memory,
     get_peak_memory,
+    reset_peak_memory,
 )
+from ml.encoders import load_encoder
+from ml.preprocessing import prepare_image
+from ml.presets import load_preset
 
 
 def main():

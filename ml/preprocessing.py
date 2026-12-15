@@ -4,9 +4,10 @@ from __future__ import annotations
 import hashlib
 import struct
 import uuid
+from io import BytesIO
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
 
 from ml.contracts import (
     CanonicalImage,
@@ -14,6 +15,8 @@ from ml.contracts import (
     PreprocessConfig,
     ProtectionError,
 )
+
+DEFAULT_CONFIG = PreprocessConfig()
 
 
 def compute_pixel_hash(image: Image.Image) -> str:
@@ -28,7 +31,7 @@ def compute_pixel_hash(image: Image.Image) -> str:
 
 def prepare_image(
     input_path: str | Path,
-    config: PreprocessConfig = PreprocessConfig(),
+    config: PreprocessConfig = DEFAULT_CONFIG,
 ) -> CanonicalImage:
     """Convert an input image into the canonical ML format."""
 
@@ -40,38 +43,39 @@ def prepare_image(
             "Input image does not exist.",
         )
 
-    if config.max_long_edge <= 0:
-        raise ProtectionError(
-            "INVALID_CONFIG",
-            "Maximum image dimension must be positive.",
-        )
-
     try:
         with Image.open(input_path) as source:
-            if getattr(source, "is_animated", False):
-                raise ProtectionError(
-                    "UNSUPPORTED_IMAGE",
-                    "Animated images are not supported.",
-                )
-
-            image = ImageOps.exif_transpose(source)
-
-            if "A" in image.getbands() or "transparency" in image.info:
-                rgba = image.convert("RGBA")
-                background = Image.new(
-                    "RGBA", rgba.size, "white"
-                )
-                image = Image.alpha_composite(
-                    background, rgba
-                ).convert("RGB")
-            else:
-                image = image.convert("RGB")
-
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+            return canonicalize(source, config)
+    except (OSError, ValueError, Image.DecompressionBombError, ImageCms.PyCMSError) as exc:
         raise ProtectionError(
-            "INVALID_IMAGE",
-            "Unable to decode input image.",
+            "INVALID_IMAGE", "Unable to decode input image."
         ) from exc
+
+
+def canonicalize(
+    source: Image.Image,
+    config: PreprocessConfig = DEFAULT_CONFIG,
+) -> CanonicalImage:
+    """Use identical orientation, color and resizing rules for files and uploads."""
+    if config.max_long_edge <= 0:
+        raise ProtectionError("INVALID_CONFIG", "Maximum image dimension must be positive.")
+    if getattr(source, "is_animated", False):
+        raise ProtectionError("UNSUPPORTED_IMAGE", "Animated images are not supported.")
+
+    image = ImageOps.exif_transpose(source)
+    alpha = None
+    if "A" in image.getbands() or "transparency" in image.info:
+        alpha = image.convert("RGBA").getchannel("A")
+    profile = image.info.get("icc_profile")
+    if profile:
+        color = image if image.mode in ("CMYK", "L") else image.convert("RGB")
+        image = ImageCms.profileToProfile(
+            color, BytesIO(profile), ImageCms.createProfile("sRGB"), outputMode="RGB"
+        )
+    else:
+        image = image.convert("RGB")
+    if alpha is not None:
+        image = Image.composite(image, Image.new("RGB", image.size, "white"), alpha)
 
     source_width, source_height = image.size
 

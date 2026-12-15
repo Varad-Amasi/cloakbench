@@ -1,30 +1,40 @@
 
 from pathlib import Path
+
 import numpy as np
 from PIL import Image
+
 from ml.diffvax_engine import DiffVaxEngine
 
-engine = DiffVaxEngine()
-source = Path("../DiffVax/runtime/validation_protection")
 
-passed = 0
-total = 0
+def main():
+    engine = DiffVaxEngine()
+    source = Path("../DiffVax/runtime/validation_protection")
 
-for folder in sorted(source.iterdir()):
-    if not folder.is_dir():
-        continue
+    passed = 0
+    total = 0
 
-    clean = Image.open(folder / "clean.png")
-    mask = Image.open(folder / "mask.png")
-    expected = np.array(Image.open(folder / "diffvax.png"))
+    for folder in sorted(source.iterdir()):
+        if not folder.is_dir():
+            continue
 
-    actual = np.array(engine.protect(clean, mask))
+        clean = Image.open(folder / "clean.png")
+        mask = Image.open(folder / "mask.png")
+        expected = np.array(Image.open(folder / "diffvax.png"))
 
-    identical = np.array_equal(expected, actual)
+        actual = np.array(engine.protect(clean, mask))
 
-    total += 1
-    passed += int(identical)
+        identical = np.array_equal(expected, actual)
 
-    print(f"{folder.name}: {'PASS' if identical else 'FAIL'}")
+        total += 1
+        passed += int(identical)
 
-print(f"\nBaseline consistency: {passed}/{total}")
+        print(f"{folder.name}: {'PASS' if identical else 'FAIL'}")
+
+    print(f"\nBaseline consistency: {passed}/{total}")
+    if not total or passed != total:
+        raise SystemExit("Missing or mismatched DiffVax baselines")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,6 @@
 
 from io import BytesIO
+
 from PIL import Image
 
 from ml.quality_metrics import QualityMetrics

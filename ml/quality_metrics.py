@@ -1,8 +1,7 @@
 
+import lpips
 import numpy as np
 import torch
-import lpips
-
 from PIL import Image
 from skimage.metrics import (
     peak_signal_noise_ratio,

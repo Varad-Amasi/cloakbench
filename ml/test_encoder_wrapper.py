@@ -5,11 +5,11 @@ from pathlib import Path
 import torch
 import yaml
 
-from ml.encoders import load_encoder
 from ml.device import (
-    reset_peak_memory,
     get_peak_memory,
+    reset_peak_memory,
 )
+from ml.encoders import load_encoder
 
 
 def main():

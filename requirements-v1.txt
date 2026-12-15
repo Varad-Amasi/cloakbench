@@ -1,0 +1,11 @@
+# Local V1 reference environment for Python 3.12 with torch 2.2.0.
+numpy==1.26.4
+pillow==12.3.0
+PyYAML==6.0.2
+scikit-image==0.25.2
+diffusers==0.32.2
+transformers==4.48.3
+accelerate==1.3.0
+huggingface-hub==0.31.2
+lpips==0.1.4
+opencv-python==4.11.0.86

@@ -1,40 +1,52 @@
-
 from pathlib import Path
 
-import torch
 import lpips
 import numpy as np
+import torch
 from PIL import Image
 
-source = Path("../DiffVax/runtime/validation_protection")
-device = "cuda" if torch.cuda.is_available() else "cpu"
 
-model = lpips.LPIPS(net="alex").to(device).eval()
+def main(*, bounded=False):
+    source = Path("../DiffVax/runtime/validation_protection")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
 
-def load_image(path):
-    x = np.array(Image.open(path).convert("RGB"))
-    return (
-        torch.from_numpy(x).permute(2, 0, 1)
-        .unsqueeze(0).float().to(device) / 127.5 - 1
-    )
+    model = lpips.LPIPS(net="alex").to(device).eval()
 
-scores = []
+    def load_image(path):
+        x = np.array(Image.open(path).convert("RGB"))
+        return (
+            torch.from_numpy(x).permute(2, 0, 1).unsqueeze(0).float().to(device) / 127.5
+            - 1
+        )
 
-with torch.inference_mode():
-    for folder in sorted(source.iterdir()):
-        if not folder.is_dir():
-            continue
+    scores = []
 
-        clean = load_image(folder / "clean.png")
-        protected = load_image(folder / "diffvax.png")
+    with torch.inference_mode():
+        for folder in sorted(source.iterdir()):
+            if not folder.is_dir():
+                continue
 
-        score = model(clean, protected).item()
-        scores.append(score)
+            clean = load_image(folder / "clean.png")
+            protected = load_image(
+                Path("runtime/validation_bounded") / folder.name / "bounded.png"
+                if bounded
+                else folder / "diffvax.png"
+            )
 
-        print(f"{folder.name}: LPIPS={score:.6f}")
+            score = model(clean, protected).item()
+            scores.append(score)
 
-print("\n--- SUMMARY ---")
-print("Images:", len(scores))
-print("Average LPIPS:", np.mean(scores))
-print("Maximum LPIPS:", max(scores))
-print("Passed:", sum(s <= 0.05 for s in scores))
+            print(f"{folder.name}: LPIPS={score:.6f}")
+
+    if not len(scores):
+        raise ValueError("No validation images found")
+
+    print("\n--- SUMMARY ---")
+    print("Images:", len(scores))
+    print("Average LPIPS:", np.mean(scores))
+    print("Maximum LPIPS:", max(scores))
+    print("Passed:", sum(s <= 0.05 for s in scores))
+
+
+if __name__ == "__main__":
+    main()

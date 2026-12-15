@@ -5,7 +5,6 @@ from pathlib import Path
 
 import torch
 
-
 EXPECTED_SHA256 = (
     "B52500BF07A23AAF3D499ADFAEBE3E894"
     "C5D4FE2B4607FD6AA7FA64665BC43C0"
@@ -105,13 +104,14 @@ class DiffVaxEngine:
 
         masked = (x * (1 - m)).half()
         residual = self.model(masked.float())
+        if residual.shape != x.shape or not torch.isfinite(residual).all().item():
+            raise RuntimeError("Invalid model output")
 
-        protected = (
-            masked + residual.half() * (1 - m).half()
-        ).clamp(-1, 1)
+        protected = masked + residual.half() * (1 - m).half()
 
         if not torch.isfinite(protected).all().item():
             raise RuntimeError("Invalid model output")
+        protected = protected.clamp(-1, 1)
 
         result = np.array(
             ToPILImage()(
@@ -126,7 +126,7 @@ class DiffVaxEngine:
 
 
 if __name__ == "__main__":
-    from PIL import Image
+    from PIL import Image, ImageDraw
 
     engine = DiffVaxEngine()
 
@@ -134,9 +134,8 @@ if __name__ == "__main__":
         "runtime/dev_baselines/DEV001/clean.png"
     )
 
-    mask = Image.open(
-        "runtime/dev_evaluation/20261212_203216/mask.png"
-    )
+    mask = Image.new("L", image.size)
+    ImageDraw.Draw(mask).rectangle((85, 85, 365, 365), fill=255)
 
     protected = engine.protect(image, mask)
 

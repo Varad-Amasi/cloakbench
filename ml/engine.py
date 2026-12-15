@@ -1,15 +1,14 @@
 
-import time
 import json
+import time
 
-import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image
 
+from ml.auto_protection import prepare_inputs, prepare_masked_image
 from ml.diffvax_engine import DiffVaxEngine
-from ml.semantic_mask import SemanticMaskGenerator
-from ml.auto_protection import prepare_inputs
 from ml.quality_metrics import QualityMetrics
 from ml.quality_report import build_quality_report
+from ml.semantic_mask import SemanticMaskGenerator
 
 
 class CloakEngine:
@@ -21,39 +20,7 @@ class CloakEngine:
         self.segmenter = None
 
     def prepare_manual(self, image, mask):
-        image = image.convert("RGB")
-        mask = mask.convert("L")
-
-        if image.size != mask.size:
-            raise ValueError("Image and mask dimensions must match")
-
-        mask = mask.point(lambda p: 255 if p >= 128 else 0)
-
-        coverage = np.mean(np.array(mask) > 0)
-
-        if not 0.01 < coverage < 0.99:
-            raise ValueError("Unusable manual mask")
-
-        resized = ImageOps.contain(
-            image, (512, 512), Image.Resampling.LANCZOS
-        )
-
-        mask = mask.resize(
-            resized.size, Image.Resampling.NEAREST
-        )
-
-        canvas = Image.new("RGB", (512, 512))
-        mask_canvas = Image.new("L", (512, 512), 255)
-
-        offset = (
-            (512 - resized.width) // 2,
-            (512 - resized.height) // 2,
-        )
-
-        canvas.paste(resized, offset)
-        mask_canvas.paste(mask, offset)
-
-        return canvas, mask_canvas
+        return prepare_masked_image(image, mask)
 
     def protect(self, image, mask=None):
         start = time.perf_counter()

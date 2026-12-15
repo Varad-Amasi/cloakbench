@@ -1,15 +1,15 @@
 
+import argparse
 import json
 from pathlib import Path
 
 import lpips
 import numpy as np
 import torch
-
 from PIL import Image
 from skimage.metrics import (
-    structural_similarity,
     peak_signal_noise_ratio,
+    structural_similarity,
 )
 
 
@@ -24,8 +24,10 @@ def to_lpips_tensor(image):
     )
 
 
-def main():
+def main(preset_name="standard"):
     folder = Path("runtime/cloak_smoke")
+    if preset_name != "standard":
+        folder /= preset_name
 
     original = Image.open(
         folder / "original.png"
@@ -109,4 +111,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--preset", choices=("low", "standard", "high"), default="standard")
+    main(parser.parse_args().preset)

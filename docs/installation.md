@@ -1,6 +1,8 @@
 
 # CloakGuard Installation Guide
 
+For the local V1 browser application, follow [the phase 1 and 2 setup](phase-1-2.md). This guide covers the separate DiffVax environment.
+
 ## 1. Tested environment
 
 - Windows
@@ -62,14 +64,14 @@ python -c "import torch; print(torch.__version__); print(torch.cuda.is_available
 python -m pytest tests/unit -q
 ```
 
-Expected: 32 passed.
+All collected tests should pass.
 
 ## 8. Integration
 
 Refer to docs/ml_engine_integration.md
 for the backend interface and output contract.
 
-## 9. Verification status
+## 9. Original DiffVax verification status
 
 - GPU inference: Passed
 - Combined dependency installation: Passed

@@ -2,12 +2,12 @@
 import sys
 from pathlib import Path
 
-import torch
 import numpy as np
+import torch
 from PIL import Image
 from torchvision.models.segmentation import (
-    lraspp_mobilenet_v3_large,
     LRASPP_MobileNet_V3_Large_Weights,
+    lraspp_mobilenet_v3_large,
 )
 
 

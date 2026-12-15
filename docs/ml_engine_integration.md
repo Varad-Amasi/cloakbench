@@ -14,7 +14,7 @@ Implemented components:
 - Localized artifact warnings
 - JSON-compatible metadata
 
-All 32 unit tests are passing.
+The original DiffVax suite comprised 32 tests. See [the V1 application report](phase-1-2.md) for current verification and scope.
 
 ## 2. Model setup
 

@@ -1,0 +1,121 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    16px/1.55 system-ui,
+    sans-serif;
+  background: #f5f6ef;
+  color: #182d29;
+}
+main {
+  max-width: 920px;
+  padding: 0 5% 48px;
+  margin: auto;
+}
+header,
+.actions,
+section {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+header {
+  justify-content: space-between;
+  border-bottom: 1px solid #c8d3c9;
+  padding: 22px 0;
+  margin-bottom: 60px;
+}
+strong {
+  font-size: 22px;
+  letter-spacing: -1px;
+}
+span,
+footer,
+figcaption {
+  font-size: 14px;
+  color: #48615a;
+}
+small {
+  letter-spacing: 2px;
+  font-weight: 700;
+  color: #22674f;
+}
+h1 {
+  font:
+    normal clamp(38px, 6vw, 62px)/1.1 Georgia,
+    serif;
+  letter-spacing: -2px;
+  margin: 10px 0;
+}
+p {
+  overflow-wrap: anywhere;
+}
+.upload,
+figure,
+article {
+  background: white;
+  border-radius: 16px;
+  padding: 24px;
+  margin: 24px 0;
+}
+.upload {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  padding: clamp(20px, 6vw, 60px);
+  border: 2px dashed #91b3a5;
+  font-size: 22px;
+}
+input {
+  max-width: 100%;
+  min-width: 0;
+}
+button,
+a,
+select,
+input::file-selector-button {
+  cursor: pointer;
+  padding: 12px 18px;
+  border: 1px solid #285747;
+  border-radius: 10px;
+  font: bold 15px system-ui;
+  color: white;
+  background: #195342;
+  text-decoration: none;
+}
+input::file-selector-button {
+  margin-right: 12px;
+}
+.delete,
+select {
+  background: transparent;
+  color: #195342;
+}
+.delete {
+  margin-left: auto;
+}
+:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+figure {
+  flex: 1 1 260px;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+img {
+  max-width: 100%;
+  object-fit: contain;
+}
+footer {
+  border-top: 1px solid #c8d3c9;
+  padding-top: 20px;
+  margin-top: 48px;
+}
+[role="alert"] {
+  color: #922b20;
+}

@@ -1,5 +1,7 @@
 
 import json
+import math
+
 from PIL import Image
 
 from ml.quality_metrics import QualityMetrics
@@ -13,7 +15,12 @@ def build_quality_report(metrics):
     lpips = metrics["lpips"]
     maximum = metrics["max_pixel_change"]
 
-    if psnr is not None and psnr < 30:
+    if any(not math.isfinite(value) for value in metrics.values() if value is not None):
+        raise ValueError("Quality metrics must be finite")
+    if (psnr is None) != (maximum == 0):
+        raise ValueError("PSNR is null only for identical images")
+
+    if psnr is not None and psnr < 35:
         warnings.append("Low pixel-level fidelity.")
 
     if ssim < 0.95:
@@ -27,11 +34,7 @@ def build_quality_report(metrics):
 
     if maximum == 0:
         status = "identical"
-    elif (
-        (psnr is None or psnr >= 35)
-        and ssim >= 0.95
-        and lpips <= 0.05
-    ):
+    elif not warnings:
         status = "high_fidelity"
     else:
         status = "review_required"

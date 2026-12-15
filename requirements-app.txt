@@ -1,0 +1,9 @@
+# Install torch and torchvision first. See docs/phase-1-2.md.
+fastapi==0.115.12
+starlette==0.46.2
+uvicorn==0.34.3
+python-multipart==0.0.32
+filelock==3.18.0
+httpx==0.28.1
+pytest==9.0.3
+playwright==1.66.0

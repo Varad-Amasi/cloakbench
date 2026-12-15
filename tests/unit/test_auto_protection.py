@@ -1,6 +1,6 @@
 
-import pytest
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 from ml.auto_protection import prepare_inputs

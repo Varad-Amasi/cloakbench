@@ -1,11 +1,11 @@
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 import torch
-from torch import Tensor
 from diffusers import AutoencoderKL
+from torch import Tensor
 
 from ml.contracts import ProtectionError
 from ml.device import resolve_device
@@ -19,6 +19,8 @@ class VAEEncoder:
         model_id: str,
         revision: str,
         device: str = "cuda",
+        *,
+        local_files_only: bool = False,
     ):
         self.model_id = model_id
         self.revision = revision
@@ -28,6 +30,7 @@ class VAEEncoder:
             model_id,
             revision=revision,
             use_safetensors=True,
+            local_files_only=local_files_only,
             torch_dtype=torch.float32,
         ).to(self.device)
 
