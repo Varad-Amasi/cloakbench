@@ -11,6 +11,20 @@ ROLES = ("member1", "member2", "resolution")
 COLUMNS = ["file", "outcome", "quality", "reason"]
 
 
+def validate(outcome, quality, reason):
+    if not isinstance(reason, str) or reason != reason.strip():
+        raise ValueError("Invalid reason")
+    if (
+        outcome not in ("success", "failure", "unknown")
+        or quality not in ("acceptable", "artifacts", "unjudgeable")
+        or not reason
+        or reason.startswith(("=", "+", "-", "@"))
+    ):
+        raise ValueError("Invalid outcome, quality or evidence")
+    if quality == "unjudgeable" and outcome != "unknown":
+        raise ValueError("Unjudgeable images require an unknown outcome")
+
+
 def load_ratings(folder):
     path = folder / "ratings.json"
     return read(path) if path.exists() else {}
@@ -45,15 +59,7 @@ def submit(folder: Path, role: str, sheet: Path):
                 if not outcome:
                     continue
                 quality, reason = record["quality"].strip(), record["reason"].strip()
-                if (
-                    outcome not in ("success", "failure", "unknown")
-                    or quality not in ("acceptable", "artifacts", "unjudgeable")
-                    or not reason
-                    or reason.startswith(("=", "+", "-", "@"))
-                ):
-                    raise ValueError("Invalid outcome, quality or evidence")
-                if quality == "unjudgeable" and outcome != "unknown":
-                    raise ValueError("Unjudgeable images require an unknown outcome")
+                validate(outcome, quality, reason)
                 votes = ratings.setdefault(name, {})
                 if role == "resolution" and not disagreement(votes):
                     raise ValueError(
@@ -68,6 +74,7 @@ def submit(folder: Path, role: str, sheet: Path):
                 if role in votes and votes[role] != rating:
                     raise ValueError("Existing ratings are immutable")
                 votes[role] = rating
+        assess(verified_rows(folder), ratings)
         save(folder / "ratings.json", ratings)
 
 
@@ -78,12 +85,30 @@ def disagreement(votes):
 
 
 def assess(rows, ratings):
+    if not isinstance(ratings, dict) or set(ratings) - {
+        Path(r["output"]).name for r in rows if r["status"] == "generated"
+    }:
+        raise ValueError("Unknown rating file")
     records = []
     for row in rows:
         if row["status"] != "generated":
             continue
         name = Path(row["output"]).name
         votes = ratings.get(name, {})
+        if not isinstance(votes, dict) or set(votes) - set(ROLES):
+            raise ValueError("Unknown reviewer")
+        for vote in votes.values():
+            if not isinstance(vote, dict) or set(vote) != {
+                "outcome",
+                "quality",
+                "reason",
+                "sha256",
+            }:
+                raise ValueError("Invalid vote")
+            validate(vote["outcome"], vote["quality"], vote["reason"])
+        if "resolution" in votes and not disagreement(votes):
+            raise ValueError("Unexpected resolution")
+        row["outcome"] = "unknown"
         if any(v["sha256"] != row["output_sha256"] for v in votes.values()):
             raise ValueError("Rating refers to a different image")
         if disagreement(votes):

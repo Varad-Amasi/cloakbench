@@ -71,7 +71,10 @@ def verified_rows(folder):
         "planned_trials",
         "frozen_config_digest",
     }
-    grid = trial_grid({k: v for k, v in manifest.items() if k not in generated})
+    builder = trial_grid
+    if "editors" in manifest:
+        from evaluation.final import grid as builder
+    grid = builder({k: v for k, v in manifest.items() if k not in generated})
     if any(manifest.get(k) != v for k, v in grid.items()):
         raise ValueError("Manifest integrity check failed")
     try:
@@ -88,9 +91,9 @@ def verified_rows(folder):
     if digest((folder / "rubric.md").read_bytes()) != manifest["rubric_sha256"]:
         raise ValueError("Rubric integrity check failed")
     rows = read(folder / "ledger.json")
-    if "baselines" in manifest and measurements(rows) != manifest.get(
-        "measurements_sha256"
-    ):
+    if ("baselines" in manifest or "editors" in manifest) and measurements(
+        rows
+    ) != manifest.get("measurements_sha256"):
         raise ValueError("Measurement integrity check failed")
     if len(rows) != manifest["planned_trials"]:
         raise ValueError("Trial count integrity check failed")
@@ -99,7 +102,21 @@ def verified_rows(folder):
         attempts = row["attempts"]
         last = attempts[-1] if attempts else {"status": "pending"}
         if (
-            row["status"] != last["status"]
+            row["status"]
+            not in {
+                "pending",
+                "running",
+                "generated",
+                "infrastructure_error",
+                "unjudgeable",
+                "no_output",
+            }
+            or (row["status"] == "pending") != (not attempts)
+            or (
+                row["status"] != "generated"
+                and ("output" in row or "output_sha256" in row)
+            )
+            or row["status"] != last["status"]
             or row["reason"] != last.get("reason")
             or any(a["status"] != "infrastructure_error" for a in attempts[:-1])
         ):
@@ -109,7 +126,13 @@ def verified_rows(folder):
                 raise ValueError("Duplicate output integrity check failed")
             outputs.add(row["output"])
         if (
-            any(row.get(k) != v for k, v in trial.items())
+            row.get("checkpoint_id")
+            != (
+                manifest["checkpoint"]["checkpoint_id"]
+                if trial["method_id"] == "C5"
+                else None
+            )
+            or any(row.get(k) != v for k, v in trial.items())
             or row["outcome"] != "unknown"
             or row["input_sha256"] != manifest["inputs"][trial["trial_id"]]
         ):
@@ -190,6 +213,10 @@ def initialize(folder, base, perceptual):
 def execute(folder, spec, row, editor, mask):
     with Image.open(folder / row["input"]) as source:
         image = source.convert("RGB")
+    if "editors" in spec:
+        image = image.resize(tuple(spec["geometry"]), Image.Resampling.LANCZOS)
+        spec = spec | {"editor": spec["editors"][row["editor_id"]]}
+        editor = editor[row["editor_id"]]
     start = perf_counter()
     try:
         result = editor(
@@ -227,32 +254,38 @@ def run(folder: Path, base: Path, editor, *, perceptual=None, limit=None):
     folder.mkdir(parents=True, exist_ok=True)
     with FileLock(folder / "run.lock", timeout=0):
         spec, rows = initialize(folder, base, perceptual)
-        mask = make_mask(spec)
-        ledger = folder / "ledger.json"
-        for row in rows:
-            if row["status"] == "running":
-                row["attempts"][-1].update(
-                    status="infrastructure_error", reason="interrupted"
-                )
-                row.update(status="infrastructure_error", reason="interrupted")
-                save(ledger, rows)
-        for row in rows:
-            if row["status"] not in ("pending", "infrastructure_error") or limit == 0:
-                continue
-            attempt = {"started": datetime.now(UTC).isoformat(), "status": "running"}
-            row["attempts"].append(attempt)
-            row.update(status="running", reason=None)
-            save(ledger, rows)
-            start = perf_counter()
-            try:
-                status, reason = execute(folder, spec, row, editor, mask)
-            except Exception as exc:  # noqa: BLE001 - preserve the other trials on an external editor failure
-                status, reason = "infrastructure_error", type(exc).__name__
-            attempt.update(
-                status=status, reason=reason, elapsed_seconds=perf_counter() - start
+        return process_rows(folder, spec, rows, editor, limit)
+
+
+def process_rows(folder, spec, rows, editor, limit):
+    mask = make_mask(spec)
+    ledger = folder / "ledger.json"
+    for row in rows:
+        if row["status"] == "running":
+            row["attempts"][-1].update(
+                status="infrastructure_error", reason="interrupted"
             )
-            row.update(status=status, reason=reason)
+            row.update(status="infrastructure_error", reason="interrupted")
             save(ledger, rows)
-            if limit is not None:
-                limit -= 1
-        return rows
+    for row in rows:
+        if row["status"] not in ("pending", "infrastructure_error") or limit == 0:
+            continue
+        if "editors" in spec and row["editor_id"] not in editor:
+            continue
+        attempt = {"started": datetime.now(UTC).isoformat(), "status": "running"}
+        row["attempts"].append(attempt)
+        row.update(status="running", reason=None)
+        save(ledger, rows)
+        start = perf_counter()
+        try:
+            status, reason = execute(folder, spec, row, editor, mask)
+        except Exception as exc:  # noqa: BLE001 - preserve the other trials on an external editor failure
+            status, reason = "infrastructure_error", type(exc).__name__
+        attempt.update(
+            status=status, reason=reason, elapsed_seconds=perf_counter() - start
+        )
+        row.update(status=status, reason=reason)
+        save(ledger, rows)
+        if limit is not None:
+            limit -= 1
+    return rows

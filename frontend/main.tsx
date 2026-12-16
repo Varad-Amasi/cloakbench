@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { Research, type Model } from "./Research";
 
 type Asset = {
   asset_id: string;
@@ -10,6 +11,8 @@ type Asset = {
   height: number;
 };
 type Result = {
+  method: string;
+  checkpoint_id?: string;
   preset: { name: string };
   model_revision: string;
   psnr_db: number;
@@ -266,7 +269,10 @@ function App() {
   const [{ asset, job }, setSession] = useState<Session>({});
   const [initialKey, setInitialKey] = useState(savedKey);
   const [health, setHealth] = useState<Health>();
-  const [v2, setV2] = useState<string>();
+  const [v2, setV2] = useState<Model>();
+  const [learned, setLearned] = useState<Model>();
+  const [method, setMethod] = useState("conventional");
+  const [previous, setPrevious] = useState<Job>();
   const [presets, setPresets] = useState(["low", "standard", "high"]);
   const [preset, setPreset] = useState("standard");
   const [message, setMessage] = useState("");
@@ -275,6 +281,7 @@ function App() {
   const result = job?.result;
 
   function save(next: Session) {
+    if (!next.asset || !next.job) setPrevious(undefined);
     setSession(next);
     try {
       if (next.asset)
@@ -301,14 +308,17 @@ function App() {
       try {
         const methods = await api<{
           conventional: { presets: string[] };
-          compression_aware: { reason: string };
+          learned: Model;
+          compression_aware: Model;
         }>("capabilities");
         if (!stopped) {
-          setV2(methods.compression_aware.reason);
+          setV2(methods.compression_aware);
+          setLearned(methods.learned);
           setPresets(methods.conventional.presets);
         }
       } catch {
-        if (!stopped) setV2("Status unavailable");
+        if (!stopped) setV2(undefined);
+        if (!stopped) setLearned(undefined);
       }
     }
     poll();
@@ -368,7 +378,17 @@ function App() {
       setBusy(false);
     }
   }
-  const ready = health?.ready && health.worker;
+  const selected =
+    method === "learned"
+      ? learned
+      : method === "compression_aware"
+        ? v2
+        : undefined;
+  const ready =
+    health?.worker &&
+    (method === "conventional"
+      ? health.ready
+      : selected?.ready && selected.presets.includes(preset));
   return (
     <main>
       <header>
@@ -380,9 +400,17 @@ function App() {
               (health?.worker ? "Loading encoder…" : "Worker offline")}
         </span>
       </header>
-      <small>EXPERIMENTAL / V1</small>
+      <small>
+        EXPERIMENTAL /{" "}
+        {method === "learned"
+          ? "C5"
+          : method === "compression_aware"
+            ? "V2"
+            : "V1"}
+      </small>
       <h1>Protect an image</h1>
-      {v2 && <p>V2 · {v2}</p>}
+      {v2 && !v2.ready && <p>V2 · {v2.reason}</p>}
+      {learned && !learned.ready && <p>Learned · {learned.reason}</p>}
       <p>
         Use an image you have permission to process. Files stay local. Delete
         them here or let the app clean up after 24 hours.
@@ -423,6 +451,24 @@ function App() {
             size.
           </p>
           <section>
+            {previous?.result && previous.job_id !== job?.job_id && job && (
+              <figure>
+                <img
+                  alt="Previous method"
+                  src={"/api/artifacts/" + previous.job_id}
+                  onError={() => setPrevious(undefined)}
+                />
+                <figcaption>
+                  {previous.result.checkpoint_id ??
+                    (previous.result.method === "compression_aware"
+                      ? "V2"
+                      : "V1")}{" "}
+                  · {previous.result.preset.name} ·{" "}
+                  {previous.result.elapsed_seconds.toFixed(2)} s · SSIM{" "}
+                  {previous.result.ssim?.toFixed(4) ?? "N/A"}
+                </figcaption>
+              </figure>
+            )}
             <figure>
               <img
                 alt="Canonical original"
@@ -436,7 +482,12 @@ function App() {
                   alt="Protected result"
                   src={"/api/artifacts/" + job.job_id}
                 />
-                <figcaption>Protected · V1 · {result.preset.name}</figcaption>
+                <figcaption>
+                  Protected ·{" "}
+                  {result.checkpoint_id ??
+                    (result.method === "compression_aware" ? "V2" : "V1")}{" "}
+                  · {result.preset.name}
+                </figcaption>
               </figure>
             )}
             {result && job && (
@@ -450,15 +501,43 @@ function App() {
             )}
           </section>
           <div className="actions">
-            {!job && (
+            {(!job || result) && (
               <>
                 <label>
-                  Conventional V1{" "}
+                  {learned?.ready || v2?.ready || method !== "conventional" ? (
+                    <select
+                      aria-label="Method"
+                      value={method}
+                      onChange={(e) => {
+                        setMethod(e.target.value);
+                        setPreset(
+                          e.target.value === "learned"
+                            ? learned!.presets[0]
+                            : e.target.value === "compression_aware"
+                              ? v2!.presets[0]
+                              : "standard",
+                        );
+                      }}
+                    >
+                      <option value="conventional">Conventional V1</option>
+                      <option disabled={!v2?.ready} value="compression_aware">
+                        Compression-aware V2
+                      </option>
+                      <option disabled={!learned?.ready} value="learned">
+                        Learned
+                      </option>
+                    </select>
+                  ) : (
+                    "Conventional V1"
+                  )}{" "}
                   <select
                     value={preset}
                     onChange={(e) => setPreset(e.target.value)}
                   >
-                    {presets.map((p) => (
+                    {(method !== "conventional"
+                      ? (selected?.presets ?? [])
+                      : presets
+                    ).map((p) => (
                       <option key={p}>{p}</option>
                     ))}
                   </select>
@@ -467,6 +546,7 @@ function App() {
                   disabled={busy || !ready}
                   onClick={() =>
                     run(async () => {
+                      if (result) setPrevious(job);
                       save({
                         asset,
                         job: await api<Job>(
@@ -474,7 +554,7 @@ function App() {
                           "POST",
                           JSON.stringify({
                             asset_id: asset.asset_id,
-                            method: "conventional",
+                            method,
                             preset,
                           }),
                         ),
@@ -482,7 +562,7 @@ function App() {
                     })
                   }
                 >
-                  Protect image
+                  {result ? "Run comparison" : "Protect image"}
                 </button>
               </>
             )}
@@ -558,7 +638,7 @@ function App() {
                 </p>
               )}
               <p>
-                {result.elapsed_seconds.toFixed(2)} s · Encoder{" "}
+                {result.elapsed_seconds.toFixed(2)} s · Revision{" "}
                 {result.model_revision}
               </p>
             </article>
@@ -567,6 +647,7 @@ function App() {
       )}
       {job && result && <CompressionLab key={job.job_id} id={job.job_id} />}
       {message && <p role="alert">{message}</p>}
+      <Research model={learned} />
       <footer>
         Images are resized to fit 256 × 256 pixels. Quality scores measure
         visual similarity. Protection against editing is unproven. Avoid

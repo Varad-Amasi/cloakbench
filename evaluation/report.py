@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZipInfo
 
 from filelock import FileLock
 
-from evaluation.benchmark import save, verified_rows, write
+from evaluation.benchmark import read, save, verified_rows, write
 from evaluation.outcomes import COLUMNS, ROLES, assess, load_ratings
 
 
@@ -48,6 +48,17 @@ def wilson95(count, n):
 
 
 def summarize(rows):
+    if len({row["editor_id"] for row in rows}) > 1:
+        raise ValueError("Summarize editors separately")
+    if len({r.get("frozen_config_digest") for r in rows}) > 1:
+        raise ValueError("Mixed study configurations")
+    if any(
+        r["outcome"] not in ("success", "failure", "unknown")
+        or (r["outcome"] != "unknown" and r["status"] != "generated")
+        for r in rows
+    ):
+        raise ValueError("Invalid assessment outcome")
+    arms = sorted({row["method_id"] for row in rows})
     groups = {}
     for row in rows:
         key = (
@@ -57,7 +68,10 @@ def summarize(rows):
             row["task_id"],
             row["editor_id"],
         )
-        groups.setdefault(key, {})[row["method_id"]] = row
+        group = groups.setdefault(key, {})
+        if row["method_id"] in group:
+            raise ValueError("Duplicate method in matched group")
+        group[row["method_id"]] = row
     summary = {
         "planned": len(rows),
         "attempted": sum(bool(row["attempts"]) for row in rows),
@@ -65,7 +79,7 @@ def summarize(rows):
         "scoreable": sum(row["outcome"] != "unknown" for row in rows),
         "statuses": dict(Counter(row["status"] for row in rows)),
         "complete_groups": sum(
-            len(g) == 3 and all(r["status"] == "generated" for r in g.values())
+            len(g) == len(arms) and all(r["status"] == "generated" for r in g.values())
             for g in groups.values()
         ),
         "by_condition": {},
@@ -73,11 +87,12 @@ def summarize(rows):
     pairs = {}
     summary["v1_minus_noise"] = {}
     summary["jpeg_retention"] = {}
+    summary["paired_differences"] = {}
     for condition in sorted({key[0] for key in groups}):
         subset = [group for key, group in groups.items() if key[0] == condition]
         results = {}
-        for method in ("C1", "C2", "C3"):
-            outcomes = [g[method]["outcome"] for g in subset]
+        for method in arms:
+            outcomes = [g.get(method, {}).get("outcome", "unknown") for g in subset]
             scores = [v for v in outcomes if v != "unknown"]
             values = {
                 "planned": len(subset),
@@ -88,9 +103,10 @@ def summarize(rows):
             }
             if method != "C1":
                 candidates = {
-                    key[1:]: g[method]["outcome"]
+                    key[1:]: g.get(method, {}).get("outcome", "unknown")
                     for key, g in groups.items()
-                    if key[0] == condition and g["C1"]["outcome"] == "success"
+                    if key[0] == condition
+                    and g.get("C1", {}).get("outcome") == "success"
                 }
                 eligible = {
                     k: int(v == "failure")
@@ -116,7 +132,14 @@ def summarize(rows):
         summary["v1_minus_noise"][condition] = compare(
             pairs[condition, "C2"], pairs[condition, "C3"]
         )
-    for method in ("C2", "C3"):
+        summary["paired_differences"][condition] = {
+            f"{after}_minus_{before}": compare(
+                pairs[condition, before], pairs[condition, after]
+            )
+            for before, after in (("C3", "C4"), ("C3", "C5"), ("C4", "C5"))
+            if before in arms and after in arms
+        }
+    for method in arms[1:]:
         summary["jpeg_retention"][method] = compare(
             pairs.get(("T0", method), {}), pairs.get(("T1", method), {}), retention=True
         )
@@ -163,6 +186,34 @@ def quality_summary(rows):
     return results
 
 
+def performance_summary(rows, spec):
+    results = {}
+    for method in sorted({r["method_id"] for r in rows}):
+        subset = [r for r in rows if r["method_id"] == method]
+        times = [
+            a["editor_seconds"]
+            for r in subset
+            for a in r["attempts"]
+            if a.get("editor_seconds") is not None
+        ]
+        metrics = [arms[method] for arms in spec.get("performance", {}).values()]
+        seconds = [m["seconds"] for m in metrics if m["seconds"] is not None]
+        peaks = [
+            m["peak_allocated_mib"]
+            for m in metrics
+            if m["peak_allocated_mib"] is not None
+        ]
+        results[method] = {
+            "timed_attempts": len(times),
+            "mean_editor_seconds": mean(times) if times else None,
+            "timed_inputs": len(seconds),
+            "mean_generation_seconds": mean(seconds) if seconds else None,
+            "memory_samples": len(peaks),
+            "peak_allocated_mib": max(peaks, default=None),
+        }
+    return results
+
+
 def results_text(summary):
     lines = [
         "# Development pilot",
@@ -170,7 +221,7 @@ def results_text(summary):
         (
             f"Generated {summary['generated']} of {summary['planned']} planned outputs. "
             f"{summary['scoreable']} have resolved ratings. "
-            f"{summary['complete_groups']} groups contain all three outputs."
+            f"{summary['complete_groups']} groups contain all planned outputs."
         ),
         "",
         "## Matched input quality",
@@ -209,7 +260,7 @@ def results_text(summary):
         ]
     )
     for condition, methods in summary["by_condition"].items():
-        for method in ("C2", "C3"):
+        for method in sorted(set(methods) - {"C1"}):
             m = methods[method]
             rate = "N/A" if m["psr"] is None else f"{m['psr']:.1%}"
             interval = (
@@ -230,6 +281,28 @@ def results_text(summary):
             ),
         ]
     )
+    if "performance" in summary:
+        lines.extend(
+            [
+                "",
+                "## Performance",
+                "",
+                "Editor timing includes all timed attempts. Generation and memory refer to unique frozen inputs shared across editors.",
+                "",
+                "| Arm | Editor mean s (n) | Generation mean s (n) | Peak allocated MiB (n) |",
+                "|---|---:|---:|---:|",
+            ]
+        )
+        for method, m in summary["performance"].items():
+            cells = [
+                f"{m[key]:.4f} ({m[count]})" if m[key] is not None else "unavailable"
+                for key, count in (
+                    ("mean_editor_seconds", "timed_attempts"),
+                    ("mean_generation_seconds", "timed_inputs"),
+                    ("peak_allocated_mib", "memory_samples"),
+                )
+            ]
+            lines.append("| " + " | ".join([method, *cells]) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -313,6 +386,33 @@ def export(folder: Path):
                     if needs_newline:
                         stream.write("\r\n")
                     csv.writer(stream).writerows((name, "", "", "") for name in missing)
+        if len({r["editor_id"] for r in rows}) > 1:
+            from evaluation.final import grouped
+
+            summary = {"editors": grouped(rows)}
+            spec = read(folder / "run_manifest.json")
+            for name, item in summary["editors"].items():
+                item["performance"] = performance_summary(
+                    [r for r in rows if r["editor_id"] == name], spec
+                )
+            blockers = folder / "editor_blockers.json"
+            summary["blockers"] = read(blockers) if blockers.exists() else {}
+            save(folder / "summary.json", summary)
+            parts = [
+                "# Matched study",
+                "C4 is V2 and C5 is the learned candidate. Missing observations remain unknown.",
+            ]
+            parts.extend(
+                f"{k} unavailable. {v}" for k, v in summary["blockers"].items()
+            )
+            for name, result in summary["editors"].items():
+                parts.append(
+                    results_text(result)
+                    .replace("# Development pilot", f"## {name}")
+                    .replace("Four synthetic fixtures", "Synthetic fixtures")
+                )
+            write(folder / "results.md", "\n\n".join(parts).encode())
+            return summary
         summary = summarize(rows)
         summary["quality"] = quality_summary(rows)
         save(folder / "summary.json", summary)

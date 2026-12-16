@@ -1,18 +1,21 @@
 """One durable queue and one inference thread per local application."""
 
 import json
+import math
 import sqlite3
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic
+from types import SimpleNamespace
 
 import torch
 import yaml
 from PIL import Image
 
 from backend.images import png, verify
+from backend.registry import inspect_model
 from ml.cloak import protect
 from ml.contracts import CanonicalImage, ImageGeometry, ProtectionError
 from ml.device import resolve_device
@@ -36,7 +39,16 @@ def load_local():
 
 
 class Worker:
-    def __init__(self, path, loader):
+    def __init__(
+        self,
+        path,
+        loader,
+        checkpoint=ROOT / "checkpoints/selected",
+        adapters=None,
+        v2=None,
+    ):
+        self.learned, self.predict = inspect_model(checkpoint, adapters or {})
+        self.v2 = v2
         self.path = path
         self.loader = loader
         self.encoder = None
@@ -71,6 +83,13 @@ class Worker:
                 completed INTEGER DEFAULT 0, total INTEGER DEFAULT 0,
                 result TEXT, error TEXT, png BLOB,
                 updated INTEGER DEFAULT (unixepoch()))""")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+            if "method" not in columns:
+                db.execute(
+                    "ALTER TABLE jobs ADD COLUMN method TEXT NOT NULL DEFAULT 'conventional'"
+                )
+            if "weights" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN weights TEXT")
             db.execute("""UPDATE jobs SET state='failed', stage='failed', png=NULL,
                 error='INTERRUPTED',updated=unixepoch() WHERE state='running'""")
             self.cleanup(db)
@@ -121,7 +140,10 @@ class Worker:
                 self.wake.wait(timeout=max(0, next_cleanup - monotonic()))
                 continue
             try:
-                self.process(job)
+                if job["method"] == "evaluation":
+                    self.evaluate(job["id"])
+                else:
+                    self.process(job)
                 continue
             except ProtectionError as exc:
                 code = exc.code
@@ -136,8 +158,47 @@ class Worker:
                     (code, job["id"]),
                 )
 
+    def evaluate(self, key):
+        from evaluation.__main__ import execute
+        from evaluation.baselines import baseline_hashes
+        from evaluation.manifest import plan
+        from evaluation.report import export
+
+        if not torch.cuda.is_available():
+            raise ProtectionError("CUDA_UNAVAILABLE", "GPU required")
+        try:
+            spec = plan(
+                baselines=baseline_hashes(ROOT / "runtime/dev_baselines", plan())
+            )
+        except (ValueError, OSError, KeyError) as exc:
+            raise ProtectionError(
+                "BASELINES_REQUIRED", "Regenerate synthetic inputs"
+            ) from exc
+        if spec["experiment_id"] != "p3-shapes-v1":
+            raise ProtectionError("INVALID_MANIFEST", "Unknown pilot")
+        if not (
+            Path(torch.hub.get_dir()) / "checkpoints/alexnet-owt-7be5be79.pth"
+        ).is_file():
+            raise ProtectionError("METRICS_UNAVAILABLE", "Cache LPIPS first")
+        folder = (
+            ROOT / "runtime/phase3" / ("p3-lab-" + spec["frozen_config_digest"][:16])
+        )
+        with self.transaction() as db:
+            db.execute("UPDATE jobs SET stage='evaluating' WHERE id=?", (key,))
+        execute(
+            SimpleNamespace(command="run", limit=None), spec, folder, worker_locked=True
+        )
+        summary = export(folder)
+        if summary["statuses"].get("infrastructure_error"):
+            raise ProtectionError("PILOT_INCOMPLETE", "Retry failed trials")
+        with self.transaction() as db:
+            db.execute(
+                "UPDATE jobs SET state='succeeded',stage='succeeded',result=?,updated=unixepoch() WHERE id=?",
+                (json.dumps({"run_id": folder.name}), key),
+            )
+
     def process(self, job):
-        if not self.encoder:
+        if job["method"] == "conventional" and not self.encoder:
             raise ProtectionError(self.error, "Encoder unavailable")
         key = job["id"]
         with self.transaction() as db:
@@ -160,14 +221,52 @@ class Worker:
                     (stage, completed, total, key),
                 )
 
-        result = protect(canonical, preset, "conventional", self.encoder, progress)
-        progress("verifying", preset.iterations, preset.iterations)
+        learned = job["method"] == "learned"
+        if learned:
+            if (
+                not self.predict
+                or job["weights"] != self.learned["weights_sha256"]
+                or job["preset"] != self.learned["preset"]
+            ):
+                raise ProtectionError("CHECKPOINT_UNAVAILABLE", "Checkpoint changed")
+            progress("inference", 0, 1)
+            result = self.predict(canonical, preset, progress)
+            if (
+                result.model_revision != job["weights"]
+                or result.config_digest != self.learned["config_digest"]
+            ):
+                raise ProtectionError("INVALID_OUTPUT", "Wrong model revision")
+        elif job["method"] == "compression_aware":
+            if not self.v2 or self.v2[:2] != (job["weights"], job["preset"]):
+                raise ProtectionError("MODEL_UNAVAILABLE", "V2 adapter changed")
+            result = self.v2[2](canonical, preset, progress)
+            if result.model_revision != job["weights"]:
+                raise ProtectionError("INVALID_OUTPUT", "Wrong V2 revision")
+        elif job["method"] == "conventional":
+            result = protect(canonical, preset, "conventional", self.encoder, progress)
+        else:
+            raise ProtectionError("UNSUPPORTED_METHOD", "Unknown method")
+        if (
+            result.method != job["method"]
+            or result.preset != preset
+            or result.status != "succeeded"
+            or not math.isfinite(result.elapsed_seconds)
+            or result.elapsed_seconds < 0
+        ):
+            raise ProtectionError("INVALID_OUTPUT", "Wrong inference result")
+        total = 1 if learned else preset.iterations
+        progress("verifying", total, total)
         if result.image.mode != "RGB" or result.image.size != original.size:
             raise ProtectionError("INVALID_OUTPUT", "Unexpected output format")
         with self.transaction() as db:
             db.execute("UPDATE jobs SET png=? WHERE id=?", (png(result.image), key))
             saved = db.execute("SELECT png FROM jobs WHERE id=?", (key,)).fetchone()[0]
             metrics = verify(original, saved, result, preset)
+            if learned:
+                metrics.update(
+                    checkpoint_id=self.learned["checkpoint_id"],
+                    architecture=self.learned["architecture"],
+                )
             db.execute(
                 """UPDATE jobs SET state='succeeded',stage='succeeded',
                           result=?,updated=unixepoch() WHERE id=?""",

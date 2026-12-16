@@ -97,6 +97,18 @@ def test_browser(tmp_path, preset, bound):
                 assert page.evaluate("document.body.scrollWidth <= innerWidth")
                 if preset == "standard":
                     assert "SSIM below 0.95" in page.locator("article").inner_text()
+                    page.locator(".actions select").first.select_option("low")
+                    page.get_by_role("button", name="Run comparison").click()
+                    page.get_by_alt_text("Previous method").wait_for()
+                    page.get_by_text("Protected · V1 · low", exact=True).wait_for()
+                    assert page.get_by_alt_text("Previous method").get_attribute(
+                        "src"
+                    ) == artifact.removeprefix(url)
+                    assert link.get_attribute("href") != artifact.removeprefix(url)
+                    page.get_by_role("button", name="Delete files").click()
+                    page.get_by_text(
+                        "Another job uses this image", exact=False
+                    ).wait_for()
                 if preset == "low":
                     # Another tab removes the job between the asset and job reads.
                     job_url = artifact.replace("/artifacts/", "/jobs/")

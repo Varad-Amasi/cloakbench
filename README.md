@@ -1,0 +1,39 @@
+# CloakGuard
+
+Local experimental image protection and matched evaluation. Conventional V1 processes images through a cached encoder. The learned and V2 methods are unavailable until their approved implementations and artifacts arrive. Visual similarity does not establish prevention of editing.
+
+## Install on Windows
+
+Use Python 3.12 with the Windows Python launcher, Node 24 and npm. From the repository root in PowerShell run the following commands. The setup script creates a project environment, installs pinned packages and builds the React frontend. CPU is the default for a new environment. Choose `-Wheel cu118` instead on a compatible CUDA setup. Use separate environments when switching wheel families.
+
+```powershell
+.\scripts\setup.ps1
+$python = ".venv\Scripts\python.exe"
+& $python scripts/doctor.py
+& $python -m pytest tests/unit -q
+```
+
+If dependencies are already installed, `.\scripts\setup.ps1 -SkipInstall` rebuilds the frontend and runs offline diagnostics. The doctor reports missing optional artifacts separately. Check [the V1 installation notes](docs/phase-1-2.md) for the measured GPU environment.
+
+## Start the app
+
+Review the pinned surrogate's terms in [the model repository](https://huggingface.co/stabilityai/sd-vae-ft-mse) before caching it. The following explicit setup step needs network access. The app loads local weights only.
+
+```powershell
+& $python -c "import yaml; from ml.encoders import load_encoder; load_encoder(yaml.safe_load(open('configs/models.yaml',encoding='utf-8-sig'))['surrogate'],'cpu')"
+.\scripts\start.ps1
+```
+
+Open [localhost](http://127.0.0.1:8000). Use one server process. Stop with Ctrl+C. A missing VAE leaves upload, deletion and reports available. Check the revision in `configs/models.yaml`, restore the cache and restart. Use `-Port 8001` if necessary. For the browser suite use `$env:BROWSER_CHANNEL="msedge"` on a machine with Edge, then `& $python -m pytest tests/browser_smoke.py -q`.
+
+Only upload images you are authorized to use. The app strips metadata, scales the long edge to at most 256 pixels and stores canonical PNGs and jobs in `runtime/app.sqlite`. Use **Delete files** for each associated result. The worker removes terminal jobs older than 24 hours and unreferenced expired assets at startup and periodically. Deletion is logical. Keep the directory private and avoid sensitive images. Browser storage retains an asset ID. Downloaded files and offline research records have separate lifetimes.
+
+## Evaluation and handoff
+
+- [Development pilot](docs/phase-3-member-2.md) covers approved fixtures, baseline generation, cached editor setup and blinded rating. The Evaluation Lab can queue that fixed pilot only. Generate current baselines and cache the editor and AlexNet LPIPS before starting the server. The worker requires CUDA for editing. Do not run training concurrently.
+- [Compression Lab](docs/phase-4-member-2.md) documents codec settings, per-method reports and measurements.
+- [Dataset card](docs/dataset_card.md) covers local dataset build, split isolation and outstanding approval. Run `& $python -m scripts.phase5 build` once, then `& $python -m scripts.phase5 verify`.
+- [Architecture and handoff](docs/integration.md) covers model placement, run metadata, the final planner, release checks and limitations. No training command or downloadable learned model is supplied.
+- [Final scoring proposal](docs/phase5-scoring.md) requires joint review before selection. Running `& $python -m evaluation.final` after dataset setup prints a planning manifest without editing held-out images.
+
+Keep datasets, checkpoints, ratings, local runs and generated exports out of Git.

@@ -2,6 +2,7 @@
 
 import argparse
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter, time_ns
 
@@ -16,14 +17,14 @@ RUNTIME = ROOT / "runtime"
 
 
 def run_name(value):
-    if not re.fullmatch(r"p3-[a-z0-9-]{1,48}", value):
+    if not re.fullmatch(r"p[39]-[a-z0-9-]{1,48}", value):
         raise argparse.ArgumentTypeError(
-            "Use p3- followed by letters, digits or hyphens"
+            "Use p3- or p9- followed by letters, digits or hyphens"
         )
     return value
 
 
-def execute(args, spec, folder):
+def execute(args, spec, folder, *, worker_locked=False):
     import torch
 
     from ml.device import get_peak_memory, reset_peak_memory
@@ -33,7 +34,11 @@ def execute(args, spec, folder):
         raise RuntimeError("The development pilot requires CUDA.")
     # Keep the live browser worker and offline GPU benchmark mutually exclusive.
     RUNTIME.mkdir(exist_ok=True)
-    with FileLock(RUNTIME / "app.sqlite.lock", timeout=0):
+    with (
+        nullcontext()
+        if worker_locked
+        else FileLock(RUNTIME / "app.sqlite.lock", timeout=0)
+    ):
         start = perf_counter()
         metric = QualityMetrics(device="cpu")
         timings = {"lpips_load_seconds": perf_counter() - start}
@@ -102,7 +107,10 @@ def main(argv=None):
         )
         if args.command == "plan":
             return
-    folder = RUNTIME / "phase3" / args.run
+    final = args.run.startswith("p9-")
+    if final and args.command in ("prepare", "run"):
+        parser.error("Final runs require offline approval")
+    folder = RUNTIME / ("phase9" if final else "phase3") / args.run
     try:
         if args.command in ("prepare", "run"):
             execute(args, spec, folder)
@@ -111,6 +119,12 @@ def main(argv=None):
         elif args.command == "rate":
             submit(folder, args.role, args.sheet)
         summary = export(folder)
+        if "editors" in summary:
+            for name, item in summary["editors"].items():
+                print(
+                    name, item["generated"], "generated,", item["scoreable"], "scored"
+                )
+            return
     except Timeout:
         parser.error(
             "Stop the local app or other active pilot before starting this run"

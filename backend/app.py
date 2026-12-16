@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend.images import MAX_BYTES, decode, difference_map
+from backend.reports import routes
 from backend.worker import ROOT, Worker, load_local
 from evaluation.compression import saved_pair
 from evaluation.transforms import CONDITIONS, transform
@@ -27,11 +28,30 @@ from ml.device import get_device_info
 class ProtectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     asset_id: str
-    method: Literal["conventional"]
+    method: Literal["conventional", "learned", "compression_aware"]
     preset: PresetName
 
 
-def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
+class PilotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    manifest: Literal["p3-shapes-v1"]
+
+
+def create_app(
+    path: Path = ROOT / "runtime/app.sqlite",
+    loader=load_local,
+    *,
+    checkpoint=ROOT / "checkpoints/selected",
+    adapters=None,
+    v2=None,
+):
+    if v2 is not None and (
+        not isinstance(v2[0], str)
+        or not v2[0].strip()
+        or v2[1] not in get_args(PresetName)
+        or not callable(v2[2])
+    ):
+        raise ValueError("Invalid V2 registration")
     worker: Worker
 
     @asynccontextmanager
@@ -39,7 +59,7 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
         nonlocal worker
         path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(path) + ".lock", timeout=0):
-            worker = Worker(path, loader)
+            worker = Worker(path, loader, checkpoint, adapters, v2)
             worker.start()
             try:
                 yield
@@ -47,6 +67,7 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
                 worker.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.include_router(routes(path.parent / "phase3"))
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
     @app.middleware("http")
@@ -88,8 +109,11 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
         }
 
     @app.get("/api/capabilities")
+    @app.get("/api/models")
     def capabilities():
         return {
+            "learned": worker.learned
+            | {"ready": worker.thread.is_alive() and worker.predict is not None},
             "conventional": {
                 "version": "V1",
                 "ready": worker.ready,
@@ -102,9 +126,10 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
             },
             "compression_aware": {
                 "version": "V2",
-                "ready": False,
-                "presets": [],
-                "reason": "Compression-aware adapter unavailable",
+                "ready": worker.thread.is_alive() and v2 is not None,
+                "presets": [v2[1]] if v2 else [],
+                "model_revision": v2[0] if v2 else None,
+                "reason": None if v2 else "Compression-aware adapter unavailable",
             },
         }
 
@@ -151,19 +176,46 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
     @app.post("/api/jobs/protect", status_code=202)
     def submit(body: ProtectionRequest):
         key = uuid4().hex
+        model = capabilities()[body.method]
+        if body.method != "conventional" and not model["ready"]:
+            raise HTTPException(422, model["reason"] or "Learned method unavailable")
+        if body.preset not in model["presets"]:
+            raise HTTPException(422, "Unsupported preset")
         with worker.transaction() as db:
             if not db.execute(
                 "SELECT 1 FROM assets WHERE id=?", (body.asset_id,)
             ).fetchone():
                 raise HTTPException(404, "Unknown asset")
-            if not worker.ready:
+            if not model["ready"]:
                 raise HTTPException(
                     503, worker.error or "Worker unavailable or loading"
                 )
             db.execute(
-                "INSERT INTO jobs(id,asset_id,preset) VALUES(?,?,?)",
-                (key, body.asset_id, body.preset),
+                "INSERT INTO jobs(id,asset_id,preset,method,weights) VALUES(?,?,?,?,?)",
+                (
+                    key,
+                    body.asset_id,
+                    body.preset,
+                    body.method,
+                    model["model_revision"]
+                    if body.method == "compression_aware"
+                    else model.get("weights_sha256"),
+                ),
             )
+        worker.wake.set()
+        return {"job_id": key, "state": "queued"}
+
+    @app.post("/api/jobs/evaluate", status_code=202)
+    def evaluate(body: PilotRequest):
+        if path != ROOT / "runtime/app.sqlite" or not worker.thread.is_alive():
+            raise HTTPException(503, "Development worker unavailable")
+        key = uuid4().hex
+        with worker.transaction() as db:
+            if db.execute(
+                "SELECT 1 FROM jobs WHERE method='evaluation' AND state IN ('queued','running')"
+            ).fetchone():
+                raise HTTPException(409, "Pilot already active")
+            db.execute("INSERT INTO jobs(id,method) VALUES(?,'evaluation')", (key,))
         worker.wake.set()
         return {"job_id": key, "state": "queued"}
 
@@ -171,7 +223,7 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
     def status(key: str):
         with worker.transaction() as db:
             row = db.execute(
-                """SELECT id AS job_id,asset_id,preset,state,stage,completed,
+                """SELECT id AS job_id,asset_id,preset,method,state,stage,completed,
                                 total,result,error FROM jobs WHERE id=?""",
                 (key,),
             ).fetchone()
@@ -219,6 +271,7 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
             "preset": result["preset"],
             "model_revision": result["model_revision"],
             "config_digest": result["config_digest"],
+            "checkpoint_id": result.get("checkpoint_id"),
             "conditions": saved_pair(row["original"], row["png"]),
         }
 
@@ -235,7 +288,7 @@ def create_app(path: Path = ROOT / "runtime/app.sqlite", loader=load_local):
             else:
                 row = db.execute(
                     """SELECT png FROM assets WHERE id=? UNION ALL
-                       SELECT png FROM jobs WHERE id=? AND state='succeeded'""",
+                       SELECT png FROM jobs WHERE id=? AND state='succeeded' AND png IS NOT NULL""",
                     (key, key),
                 ).fetchone()
         if not row:

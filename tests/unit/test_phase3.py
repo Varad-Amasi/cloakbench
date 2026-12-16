@@ -255,9 +255,32 @@ def test_exports_preserve_coverage_and_blind_the_reviewers(tmp_path, base):
     def editor(**request):
         return SimpleNamespace(images=[request["image"]], nsfw_content_detected=[False])
 
-    folder = tmp_path / "pilot"
+    folder = tmp_path / "phase3/p3-test"
     run(folder, base, editor, limit=3)
     export(folder)
+    from fastapi.testclient import TestClient
+
+    from backend.app import create_app
+
+    with TestClient(
+        create_app(tmp_path / "test.db", object), base_url="http://localhost"
+    ) as c:
+        assert c.get("/api/reports").json() == ["p3-test"]
+        url = "/api/reports/p3-test"
+        report = c.get(url).json()
+        assert report["editors"]["primary_editor"]["generated"] == 3
+        assert len(c.get(url + "/export?format=csv").text.splitlines()) == 25
+        assert (
+            c.get(url + "/output/" + report["records"][0]["trial_id"]).headers[
+                "content-type"
+            ]
+            == "image/png"
+        )
+        assert (
+            c.get(url + "/output/" + report["records"][-1]["trial_id"]).status_code
+            == 404
+        )
+        assert c.get("/api/reports/locked_test").status_code == 404
 
     def rows(name):
         with (folder / name).open(newline="") as stream:

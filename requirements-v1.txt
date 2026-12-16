@@ -1,5 +1,7 @@
 # Local V1 reference environment for Python 3.12 with torch 2.2.0.
 numpy==1.26.4
+scipy==1.15.3
+safetensors==0.5.3
 pillow==12.3.0
 PyYAML==6.0.2
 scikit-image==0.25.2

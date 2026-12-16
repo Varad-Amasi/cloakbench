@@ -159,3 +159,26 @@ th:first-child {
 thead {
   background: #edf5ee;
 }
+.research {
+  margin-top: 32px;
+  padding: 20px;
+  background: white;
+  border-radius: 16px;
+}
+.research summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+.research select {
+  max-width: 100%;
+}
+.research table {
+  margin-top: 16px;
+}
+.research td a {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  text-decoration: underline;
+  color: #195342;
+}
