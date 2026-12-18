@@ -1,4 +1,5 @@
-# Local V1 reference environment for Python 3.12 with torch 2.2.0.
+# Legacy V1 reference environment for Python 3.12 with torch 2.2.0 (see docs/phase-1-2.md).
+# For the canonical Python 3.13 integration environment, use requirements-combined.txt instead.
 numpy==1.26.4
 scipy==1.15.3
 safetensors==0.5.3

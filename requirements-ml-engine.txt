@@ -1,5 +1,5 @@
-# Tested with Python 3.13.3
-# Install PyTorch and Torchvision separately.
+# ML-engine-only subset of requirements-combined.txt (tested with Python 3.13.3).
+# Install PyTorch 2.11.0 and Torchvision 0.26.0 separately. For full app + ML, use requirements-combined.txt.
 
 diffusers==0.43.0
 transformers==5.27.1

@@ -4,20 +4,20 @@ Local experimental image protection and matched evaluation. Conventional V1 proc
 
 ## Install on Windows
 
-Use Python 3.12 with the Windows Python launcher, Node 24 and npm. From the repository root in PowerShell run the following commands. The setup script creates a project environment, installs pinned packages and builds the React frontend. CPU is the default for a new environment. Choose `-Wheel cu118` instead on a compatible CUDA setup. Use separate environments when switching wheel families.
+Use Python 3.13 (3.13.3 verified) with the Windows Python launcher, Node 24 and npm. From the repository root in PowerShell run the following commands. The setup script creates `.venv` (or uses an activated `$env:VIRTUAL_ENV`, `-PythonExe`, or `$env:CLOAKGUARD_PYTHON`), installs `torch==2.11.0`, `torchvision==0.26.0`, and `requirements-combined.txt`, and builds the React frontend. CPU is the default for a new environment; pass `-Wheel cu128` for CUDA 12.8 (verified on RTX 3050). Use separate environments when switching wheel families.
 
 ```powershell
-.\scripts\setup.ps1
-$python = ".venv\Scripts\python.exe"
+.\scripts\setup.ps1 -Wheel cu128
+$python = ".venv\Scripts\python.exe"   # or your active virtual environment's python.exe
 & $python scripts/doctor.py
 & $python -m pytest tests/unit -q
 ```
 
-If dependencies are already installed, `.\scripts\setup.ps1 -SkipInstall` rebuilds the frontend and runs offline diagnostics. The doctor reports missing optional artifacts separately. Check [the V1 installation notes](docs/phase-1-2.md) for the measured GPU environment.
+If dependencies are already installed (for example in an activated virtual environment), `.\scripts\setup.ps1 -SkipInstall` rebuilds the frontend and runs offline diagnostics. Legacy Python 3.12 V1 setup (`requirements-v1.txt`, `requirements-app.txt`, `torch==2.2.0`) is documented in [the V1 installation notes](docs/phase-1-2.md); [the installation guide](docs/installation.md) details all dependency files and DiffVax setup.
 
 ## Start the app
 
-Review the pinned surrogate's terms in [the model repository](https://huggingface.co/stabilityai/sd-vae-ft-mse) before caching it. The following explicit setup step needs network access. The app loads local weights only.
+Review the pinned surrogate's terms in [the model repository](https://huggingface.co/stabilityai/sd-vae-ft-mse) before caching it. The following explicit setup step needs network access if the VAE is not already in the local Hugging Face cache. The app loads local weights only.
 
 ```powershell
 & $python -c "import yaml; from ml.encoders import load_encoder; load_encoder(yaml.safe_load(open('configs/models.yaml',encoding='utf-8-sig'))['surrogate'],'cpu')"

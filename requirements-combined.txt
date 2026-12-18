@@ -1,3 +1,5 @@
+# Canonical integrated backend + ML + test environment (Python 3.13.3).
+# Install PyTorch 2.11.0 and Torchvision 0.26.0 first from https://download.pytorch.org/whl/cu128 (or /cpu).
 aiosqlite==0.22.1
 annotated-types==0.7.0
 anyio==4.15.1
@@ -71,3 +73,5 @@ lpips==0.1.4
 PyYAML==6.0.4
 safetensors==0.8.0
 huggingface-hub==2.7.0
+pytest==9.2.0
+playwright==1.66.0

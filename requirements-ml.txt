@@ -1,3 +1,5 @@
+# Legacy backend/ML snapshot (superseded by requirements-combined.txt).
+# Do NOT install alongside requirements-combined.txt; several pins conflict (numpy, huggingface_hub, pillow, opencv-python).
 aiosqlite==0.22.1
 annotated-types==0.7.0
 anyio==4.15.1
