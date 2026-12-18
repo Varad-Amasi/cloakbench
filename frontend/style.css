@@ -237,7 +237,7 @@ body {
   border-right: 0;
 }
 
-.seg-btn:hover:not(:disabled) {
+.seg-btn:hover:not(:disabled):not([aria-pressed="true"]):not([aria-selected="true"]) {
   background: var(--neutral);
   color: var(--ink);
 }
@@ -1043,6 +1043,13 @@ summary:focus-visible,
     height: auto;
     padding: 6px 10px;
     gap: 6px;
+    flex-wrap: wrap;
+  }
+  .canvas-caption-bar {
+    height: auto;
+    min-height: 32px;
+    padding: 6px 12px;
+    gap: 4px 12px;
     flex-wrap: wrap;
   }
   .canvas-stage {

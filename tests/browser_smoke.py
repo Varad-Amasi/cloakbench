@@ -107,6 +107,8 @@ def test_browser(tmp_path, preset, bound):
                 assert "RMS" in page.locator("article").inner_text()
 
                 # Verify workspace state persistence across Research / Models / Compression / Protect
+                page.locator(".nav-tab:visible", has_text="Research").click()
+                page.get_by_role("heading", name="Evaluation & Research").wait_for()
                 page.locator(".nav-tab:visible", has_text="Models").click()
                 page.get_by_text("Conventional V1").wait_for()
                 page.locator(".nav-tab:visible", has_text="Compression").click()
