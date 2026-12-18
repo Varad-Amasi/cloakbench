@@ -167,6 +167,7 @@ def test_learned_test_adapter_roundtrip(tmp_path):
     TestAdapter.weights_sha256 = hashlib.sha256(data).hexdigest()
     (tmp_path / "model.safetensors").write_bytes(data)
     lock = json.loads((ROOT / "configs/phase5-lock.json").read_bytes())
+    TestAdapter.dataset_sha256 = lock["manifest_sha256"]
     common = {
         "run_id": "test-run",
         "architecture": "test-only",

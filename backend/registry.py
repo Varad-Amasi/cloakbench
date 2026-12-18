@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -47,36 +48,44 @@ class Training(BaseModel):
     stop_reason: Name
 
 
+class RegistryValidationError(ValueError):
+    """Safe, user-facing checkpoint or training validation failure."""
+
+
+def _check_digest(value: str, label: str) -> None:
+    if set(value) == {"0"}:
+        raise RegistryValidationError(f"Invalid {label} placeholder digest")
+
+
 def read_training(folder, checkpoint):
-    summary = Training.model_validate_json(
-        (folder / "training_summary.json").read_bytes()
-    )
+    summary_path = folder / "training_summary.json"
+    if not summary_path.is_file():
+        raise RegistryValidationError("Missing training_summary.json")
+    summary = Training.model_validate_json(summary_path.read_bytes())
     if any(
         getattr(summary, k) != getattr(checkpoint, k)
         for k in ("run_id", "architecture", "dataset_sha256", "config_digest")
     ):
-        raise ValueError("Run mismatch")
-    if (
-        summary.best_checkpoint != checkpoint.checkpoint_id
-        or summary.last_checkpoint == summary.best_checkpoint
-    ):
-        raise ValueError("Checkpoint selection mismatch")
+        raise RegistryValidationError("Run mismatch")
+    if summary.best_checkpoint != checkpoint.checkpoint_id:
+        raise RegistryValidationError("Checkpoint selection mismatch")
+    history_path = folder / "training_history.csv"
+    if not history_path.is_file():
+        raise RegistryValidationError("Missing training_history.csv")
     history = []
-    with (folder / "training_history.csv").open(
-        encoding="utf-8-sig", newline=""
-    ) as stream:
+    with history_path.open(encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
             step = int(row["step"])
             losses = [float(row[k]) for k in ("train_loss", "validation_loss")]
             if step <= (history[-1]["step"] if history else 0) or not all(
                 map(math.isfinite, losses)
             ):
-                raise ValueError("Invalid history")
+                raise RegistryValidationError("Invalid history")
             history.append(
                 {"step": step, "train_loss": losses[0], "validation_loss": losses[1]}
             )
     if not history or history[-1]["step"] != summary.steps:
-        raise ValueError("Incomplete history")
+        raise RegistryValidationError("Incomplete history")
     return summary.model_dump() | {"history": history}
 
 
@@ -93,20 +102,25 @@ def inspect_model(folder, adapters):
     try:
         meta = Checkpoint.model_validate_json(path.read_bytes())
         status.update(meta.model_dump(exclude={"tensors"}))
+        _check_digest(meta.dataset_sha256, "dataset")
+        _check_digest(meta.config_digest, "config")
+        _check_digest(meta.weights_sha256, "weights")
         if meta.state not in ("selected", "frozen"):
             return status | {"reason": "Checkpoint has not been selected"}, None
         lock = json.loads((ROOT / "configs/phase5-lock.json").read_bytes())
-        if meta.dataset_sha256 != lock["manifest_sha256"]:
-            raise ValueError("Dataset mismatch")
+        status["evaluation_dataset_sha256"] = lock["manifest_sha256"]
         status["training"] = read_training(folder, meta)
-        data = (folder / "model.safetensors").read_bytes()
+        weights_path = folder / "model.safetensors"
+        if not weights_path.is_file():
+            raise RegistryValidationError("Missing model.safetensors")
+        data = weights_path.read_bytes()
         if hashlib.sha256(data).hexdigest() != meta.weights_sha256:
-            raise ValueError("Digest mismatch")
+            raise RegistryValidationError("Digest mismatch")
         tensors = load(data)
         if {k: list(v.shape) for k, v in tensors.items()} != meta.tensors or any(
             not v.numel() or not torch.isfinite(v).all() for v in tensors.values()
         ):
-            raise ValueError("Invalid tensors")
+            raise RegistryValidationError("Invalid tensors")
         status.update(
             weight_bytes=len(data), parameters=sum(v.numel() for v in tensors.values())
         )
@@ -115,13 +129,24 @@ def inspect_model(folder, adapters):
             return status | {
                 "reason": "No approved adapter for this architecture"
             }, None
+        expected_dataset = getattr(adapter, "dataset_sha256", None)
+        if (
+            not isinstance(expected_dataset, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", expected_dataset)
+            or set(expected_dataset) == {"0"}
+        ):
+            raise RegistryValidationError(
+                "Adapter missing valid training dataset digest"
+            )
+        if meta.dataset_sha256 != expected_dataset:
+            raise RegistryValidationError("Dataset mismatch")
         if (
             adapter.shapes != meta.tensors
             or adapter.weights_sha256 != meta.weights_sha256
             or adapter.config_digest != meta.config_digest
             or adapter.preset != meta.preset
         ):
-            raise ValueError("Incompatible adapter")
+            raise RegistryValidationError("Incompatible adapter")
         predict = adapter.load(tensors, meta)
         if not callable(predict):
             raise TypeError("Missing inference callable")
@@ -131,6 +156,8 @@ def inspect_model(folder, adapters):
             "presets": [meta.preset],
             "model_revision": meta.weights_sha256,
         }, predict
+    except RegistryValidationError as exc:
+        return status | {"reason": str(exc)}, None
     except (
         AttributeError,
         ImportError,

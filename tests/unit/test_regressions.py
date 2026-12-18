@@ -253,3 +253,130 @@ def test_concurrent_submissions_and_empty_reports_contract(tmp_path):
         assert client.delete(f"/api/assets/{asset_id}").status_code == 409
         assert client.delete(f"/api/jobs/{j2}").status_code == 204
         assert client.delete(f"/api/assets/{asset_id}").status_code == 204
+
+
+def test_registry_separates_training_provenance_and_reports_clear_reasons(tmp_path):
+    import hashlib
+    import json
+    from typing import ClassVar
+
+    import torch
+    from safetensors.torch import save
+
+    from backend.registry import inspect_model
+    from ml.contracts import ProtectionResult
+
+    training_dataset_sha = "a" * 64
+    data = save({"delta": torch.ones(1)})
+    weights_sha = hashlib.sha256(data).hexdigest()
+
+    class ExternalDatasetAdapter:
+        shapes: ClassVar = {"delta": [1]}
+        config_digest = "b" * 64
+        dataset_sha256 = training_dataset_sha
+        weights_sha256 = weights_sha
+        preset = "standard"
+
+        @staticmethod
+        def load(tensors, meta):
+            return lambda canonical, preset, progress: ProtectionResult(
+                canonical.image.point(lambda x: x + 1),
+                "learned",
+                preset,
+                meta.weights_sha256,
+                meta.config_digest,
+                0.01,
+                "cpu",
+                1,
+            )
+
+    adapters = {"ext-arch": ExternalDatasetAdapter}
+    common = {
+        "run_id": "ext-run",
+        "architecture": "ext-arch",
+        "dataset_sha256": training_dataset_sha,
+        "config_digest": ExternalDatasetAdapter.config_digest,
+    }
+    meta = common | {
+        "schema_version": 1,
+        "checkpoint_id": "ext-best",
+        "state": "selected",
+        "preset": "standard",
+        "max_long_edge": 256,
+        "weights_sha256": weights_sha,
+        "tensors": ExternalDatasetAdapter.shapes,
+    }
+    (tmp_path / "checkpoint_manifest.json").write_text(json.dumps(meta))
+    assert inspect_model(tmp_path, adapters)[0]["reason"] == "Missing training_summary.json"
+
+    (tmp_path / "training_summary.json").write_text(
+        json.dumps(
+            common
+            | {
+                "best_checkpoint": "ext-best",
+                "last_checkpoint": "ext-last",
+                "selection_split": "validation",
+                "steps": 1,
+                "stop_reason": "converged",
+            }
+        )
+    )
+    (tmp_path / "training_history.csv").write_text(
+        "step,train_loss,validation_loss\n1,0.2,0.25\n"
+    )
+    assert inspect_model(tmp_path, adapters)[0]["reason"] == "Missing model.safetensors"
+
+    (tmp_path / "model.safetensors").write_bytes(data)
+    status, predict = inspect_model(tmp_path, adapters)
+    assert status["ready"] is True
+    assert status["dataset_sha256"] == training_dataset_sha
+    assert status["evaluation_dataset_sha256"] != training_dataset_sha
+    assert callable(predict)
+
+    # Mismatched training dataset digest against adapter provenance is rejected.
+    ExternalDatasetAdapter.dataset_sha256 = "c" * 64
+    bad_status, bad_predict = inspect_model(tmp_path, adapters)
+    assert bad_status["ready"] is False
+    assert bad_status["reason"] == "Dataset mismatch"
+    assert bad_predict is None
+
+    # Missing or invalid adapter training dataset digest is rejected.
+    ExternalDatasetAdapter.dataset_sha256 = None
+    missing_ds, _ = inspect_model(tmp_path, adapters)
+    assert missing_ds["ready"] is False
+    assert missing_ds["reason"] == "Adapter missing valid training dataset digest"
+
+    # Identical best_checkpoint and last_checkpoint is valid when selected on validation/development.
+    ExternalDatasetAdapter.dataset_sha256 = training_dataset_sha
+    (tmp_path / "training_summary.json").write_text(
+        json.dumps(
+            common
+            | {
+                "best_checkpoint": "ext-best",
+                "last_checkpoint": "ext-best",
+                "selection_split": "validation",
+                "steps": 1,
+                "stop_reason": "converged",
+            }
+        )
+    )
+    same_ckpt_status, same_ckpt_predict = inspect_model(tmp_path, adapters)
+    assert same_ckpt_status["ready"] is True
+    assert callable(same_ckpt_predict)
+
+    # Invalid checkpoint selection (best_checkpoint != checkpoint_id) is still rejected.
+    (tmp_path / "training_summary.json").write_text(
+        json.dumps(
+            common
+            | {
+                "best_checkpoint": "other-ckpt",
+                "last_checkpoint": "ext-best",
+                "selection_split": "validation",
+                "steps": 1,
+                "stop_reason": "converged",
+            }
+        )
+    )
+    invalid_sel, _ = inspect_model(tmp_path, adapters)
+    assert invalid_sel["ready"] is False
+    assert invalid_sel["reason"] == "Checkpoint selection mismatch"

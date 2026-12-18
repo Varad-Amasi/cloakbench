@@ -10,6 +10,7 @@ from torch import Tensor
 
 ProtectionMethod = Literal[
     "conventional",
+    "learned",
     "compression_aware",
 ]
 
