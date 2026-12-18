@@ -31,9 +31,13 @@ def test_local_report(tmp_path):
                 browser = p.chromium.launch(channel=os.getenv("BROWSER_CHANNEL"))
                 page = browser.new_page(viewport={"width": 375, "height": 812})
                 page.goto(address)
-                page.locator(".research summary").first.click()
+                page.locator(".nav-tab:visible", has_text="Research").click()
                 page.get_by_label("Run / configuration").select_option("p3-shapes")
                 page.get_by_text("24 planned", exact=False).wait_for()
+                with page.expect_download() as download:
+                    page.get_by_text("Full CSV").click()
+                assert len(download.value.path().read_text().splitlines()) == 25
+                page.get_by_role("tab", name="Trial details").click()
                 assert page.locator(".research tbody tr").count() == len(rows)
                 assert page.locator(".research a[target]").count() == sum(
                     r["status"] == "generated" for r in rows
@@ -41,9 +45,6 @@ def test_local_report(tmp_path):
                 page.get_by_label("method", exact=True).select_option("C3")
                 assert page.locator(".research tbody tr").count() == 8
                 assert page.evaluate("document.body.scrollWidth <= innerWidth")
-                with page.expect_download() as download:
-                    page.get_by_text("Full CSV").click()
-                assert len(download.value.path().read_text().splitlines()) == 25
                 browser.close()
         finally:
             server.should_exit = True

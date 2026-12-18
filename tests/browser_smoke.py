@@ -40,21 +40,54 @@ def test_browser(tmp_path, preset, bound):
                 if preset == "low":
                     page.set_viewport_size({"width": 375, "height": 812})
                 page.goto(url)
-                page.locator("input").set_input_files(tmp_path / "input.png")
-                page.locator("select").select_option(preset)
+                page.locator("input[type=file]").set_input_files(tmp_path / "input.png")
+                presets = page.get_by_role("group", name="Protection preset")
+                presets.get_by_role("button", name=preset, exact=True).click()
                 page.get_by_role("button", name="Protect image").click(timeout=120000)
                 link = page.get_by_role("link", name="Download PNG")
                 link.wait_for(timeout=180000)
                 page.reload()
                 link.wait_for()
+
+                # Verify consistent canvas scaling across Protected, Difference, Compare, Original
+                prot_box = page.locator(".stage-box").bounding_box()
+                page.get_by_role("button", name="Difference").click()
                 assert (
                     page.get_by_alt_text("Amplified difference").evaluate(
                         "async img => { await img.decode(); return img.naturalWidth }"
                     )
                     == 256
                 )
+                diff_box = page.locator(".stage-box").bounding_box()
+                assert (
+                    abs(prot_box["width"] - diff_box["width"]) <= 1
+                    and abs(prot_box["height"] - diff_box["height"]) <= 1
+                )
+
+                # Verify interactive comparison divider keyboard interaction
+                page.get_by_role("button", name="Compare").click()
+                comp_box = page.locator(".stage-box").bounding_box()
+                assert (
+                    abs(prot_box["width"] - comp_box["width"]) <= 1
+                    and abs(prot_box["height"] - comp_box["height"]) <= 1
+                )
+                slider = page.get_by_role(
+                    "slider", name="Before and after comparison divider"
+                )
+                slider.focus()
+                page.keyboard.press("ArrowLeft")
+                assert slider.get_attribute("aria-valuenow") == "45"
+                page.keyboard.press("ArrowRight")
+                assert slider.get_attribute("aria-valuenow") == "50"
+
                 assert page.evaluate("document.body.scrollWidth <= innerWidth")
                 artifact = url + link.get_attribute("href")
+                page.get_by_role("button", name="Original").click()
+                orig_box = page.locator(".stage-box").bounding_box()
+                assert (
+                    abs(prot_box["width"] - orig_box["width"]) <= 1
+                    and abs(prot_box["height"] - orig_box["height"]) <= 1
+                )
                 original = url + page.get_by_alt_text(
                     "Canonical original"
                 ).get_attribute("src")
@@ -72,6 +105,11 @@ def test_browser(tmp_path, preset, bound):
                     )
                 print(page.locator("article").inner_text())
                 assert "RMS" in page.locator("article").inner_text()
+
+                # Verify workspace state persistence across Research / Models / Compression / Protect
+                page.locator(".nav-tab:visible", has_text="Models").click()
+                page.get_by_text("Conventional V1").wait_for()
+                page.locator(".nav-tab:visible", has_text="Compression").click()
                 lab = page.get_by_role("button", name="Run Compression Lab")
                 if preset == "standard":
                     page.route("**/compression", lambda route: route.abort(), times=1)
@@ -92,15 +130,18 @@ def test_browser(tmp_path, preset, bound):
                 page.get_by_role("button", name="Transform loss").click()
                 assert page.get_by_alt_text("Comparison reference").get_attribute(
                     "src"
-                ) == link.get_attribute("href")
+                ) == artifact.removeprefix(url)
                 assert "4:2:0" in page.locator(".lab").inner_text()
                 assert page.evaluate("document.body.scrollWidth <= innerWidth")
+                page.locator(".nav-tab:visible", has_text="Protect").click()
+                link.wait_for()
                 if preset == "standard":
                     assert "SSIM below 0.95" in page.locator("article").inner_text()
-                    page.locator(".actions select").first.select_option("low")
+                    presets.get_by_role("button", name="low", exact=True).click()
                     page.get_by_role("button", name="Run comparison").click()
-                    page.get_by_alt_text("Previous method").wait_for()
+                    page.get_by_role("button", name="Previous").wait_for()
                     page.get_by_text("Protected · V1 · low", exact=True).wait_for()
+                    page.get_by_role("button", name="Previous").click()
                     assert page.get_by_alt_text("Previous method").get_attribute(
                         "src"
                     ) == artifact.removeprefix(url)
@@ -119,10 +160,10 @@ def test_browser(tmp_path, preset, bound):
 
                     page.route(job_url, remove_job, times=1)
                     page.reload()
-                    page.locator("select").wait_for(timeout=4000)
+                    presets.wait_for(timeout=4000)
                     assert link.count() == 0
                 page.get_by_role("button", name="Delete files").click()
-                page.locator("input").wait_for()
+                page.locator("input[type=file]").wait_for()
                 assert page.request.get(artifact).status == 404
                 assert page.request.get(original).status == 404
                 if preset == "high":
@@ -131,12 +172,16 @@ def test_browser(tmp_path, preset, bound):
                         "Object.defineProperty(window, 'localStorage', {get() {throw Error('blocked')}})"
                     )
                     page.reload()
-                    page.locator("input").set_input_files(tmp_path / "input.png")
-                    page.locator("select").wait_for(timeout=5000)
-                    page.get_by_role("button", name="Protect image").click(timeout=6000)
+                    page.locator("input[type=file]").set_input_files(
+                        tmp_path / "input.png"
+                    )
+                    presets.wait_for(timeout=5000)
+                    page.get_by_role("button", name="Protect image").click(
+                        timeout=6000
+                    )
                     link.wait_for()
                     page.get_by_role("button", name="Delete files").click()
-                    page.locator("input").wait_for()
+                    page.locator("input[type=file]").wait_for()
                 browser.close()
         finally:
             server.should_exit = True
