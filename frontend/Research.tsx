@@ -111,7 +111,7 @@ export function Research({ model }: { model?: Model }) {
         if (!live) return;
         if (data.state === "failed") {
           setMessage(
-            data.error.code +
+            (data.error?.code ?? "FAILED") +
               " · Check CUDA, model cache and synthetic baseline setup.",
           );
           setJob("");

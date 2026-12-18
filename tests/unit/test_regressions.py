@@ -161,3 +161,95 @@ def test_invalid_automatic_mask_is_not_rescued_by_padding():
 
     with pytest.raises(ValueError):
         prepare_inputs(Image.new("RGB", (1024, 512)), Generator())
+
+
+def test_worker_missing_encoder_without_error_sets_model_unavailable(tmp_path):
+    from backend.worker import Worker
+    from ml.contracts import ProtectionError
+
+    worker = Worker(tmp_path / "w.sqlite", lambda: None)
+    worker.start()
+    try:
+        with pytest.raises(ProtectionError) as exc:
+            worker.process({"id": "j1", "asset_id": "a1", "method": "conventional", "preset": "standard"})
+        assert exc.value.code == "MODEL_UNAVAILABLE"
+    finally:
+        worker.close()
+
+
+def test_worker_missing_asset_sets_asset_not_found(tmp_path):
+    from backend.worker import Worker
+    from ml.contracts import ProtectionError
+
+    worker = Worker(tmp_path / "w.sqlite", lambda: object())
+    worker.start()
+    try:
+        worker.encoder = object()
+        with pytest.raises(ProtectionError) as exc:
+            worker.process({"id": "j1", "asset_id": "missing", "method": "conventional", "preset": "standard"})
+        assert exc.value.code == "ASSET_NOT_FOUND"
+    finally:
+        worker.close()
+
+
+def test_concurrent_submissions_and_empty_reports_contract(tmp_path):
+    import time
+    from io import BytesIO
+    import torch
+    from fastapi.testclient import TestClient
+    from backend.app import create_app
+
+    class _FakeEncoder:
+        model_id = "fake/vae"
+        revision = "rev-1"
+        device = "cpu"
+
+        def encode(self, tensor):
+            return tensor.mean(dim=1, keepdim=True) * torch.tensor(1.0)
+
+    def _sample_png():
+        img = Image.new("RGB", (32, 32), "#c8c8c8")
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    app = create_app(tmp_path / "concurrent.sqlite", _FakeEncoder)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        for _ in range(40):
+            if client.get("/api/health").json()["ready"]:
+                break
+            time.sleep(0.05)
+
+        models = client.get("/api/models").json()
+        assert models["conventional"]["ready"] is True
+        assert models["learned"]["ready"] is False
+        assert models["compression_aware"]["ready"] is False
+        assert client.get("/api/reports").json() == []
+        assert client.get("/api/reports/p3-nonexistent").status_code == 404
+
+        asset_id = client.post(
+            "/api/assets",
+            files={"file": ("sample.png", _sample_png(), "image/png")},
+        ).json()["asset_id"]
+
+        j1 = client.post(
+            "/api/jobs/protect",
+            json={"asset_id": asset_id, "method": "conventional", "preset": "low"},
+        ).json()["job_id"]
+        j2 = client.post(
+            "/api/jobs/protect",
+            json={"asset_id": asset_id, "method": "conventional", "preset": "high"},
+        ).json()["job_id"]
+
+        for jid in (j1, j2):
+            for _ in range(60):
+                if client.get(f"/api/jobs/{jid}").json()["state"] == "succeeded":
+                    break
+                time.sleep(0.05)
+            assert client.get(f"/api/jobs/{jid}").json()["state"] == "succeeded"
+
+        assert client.delete(f"/api/assets/{asset_id}").status_code == 409
+        assert client.delete(f"/api/jobs/{j1}").status_code == 204
+        assert client.delete(f"/api/assets/{asset_id}").status_code == 409
+        assert client.delete(f"/api/jobs/{j2}").status_code == 204
+        assert client.delete(f"/api/assets/{asset_id}").status_code == 204

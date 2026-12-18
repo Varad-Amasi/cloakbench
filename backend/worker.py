@@ -199,12 +199,14 @@ class Worker:
 
     def process(self, job):
         if job["method"] == "conventional" and not self.encoder:
-            raise ProtectionError(self.error, "Encoder unavailable")
+            raise ProtectionError(self.error or "MODEL_UNAVAILABLE", "Encoder unavailable")
         key = job["id"]
         with self.transaction() as db:
             asset = db.execute(
                 "SELECT * FROM assets WHERE id=?", (job["asset_id"],)
             ).fetchone()
+        if not asset:
+            raise ProtectionError("ASSET_NOT_FOUND", "Asset missing")
         meta = json.loads(asset["metadata"])
         geometry = ImageGeometry(**{k: meta[k] for k in ImageGeometry.__annotations__})
         with Image.open(BytesIO(asset["png"])) as source:
